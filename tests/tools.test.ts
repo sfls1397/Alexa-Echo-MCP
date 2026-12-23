@@ -43,6 +43,7 @@ describe("tools", () => {
     await expect(speak("Echo - Garage", "hi")).rejects.toThrow(/No Echo named "Echo - Garage".*Echo - Den, Gone, Porch Echo/);
     await expect(speak("Gone", "hi")).rejects.toThrow(/"Missing Echo"/);
     await expect(speak("Echo - Den", "x".repeat(251))).rejects.toThrow(/limit is 250/);
+    await expect(callTool({ alexa: backend, aliases: ALIASES }, TOOL_TEXT_COMMAND, { echo: "Echo - Garage", command: "play jazz" })).rejects.toThrow(/No Echo named/);
     expect(calls).toEqual([]);
   });
 

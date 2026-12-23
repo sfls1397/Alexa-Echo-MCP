@@ -86,7 +86,7 @@ class LintStep(unittest.TestCase):
                         'pyright reportAttributeAccessIssue:module .security/broken.py:2', 'ruff F821 .security/broken.py:3',
                         'comments no-comment .security/commented.py:1', 'comments no-docstring .security/doc.py:2',
                         'comments no-comment .githooks/commented:2'):
-            self.assertIn(finding, out)
+            self.assertIn('lint BLOCKED: ' + finding, out)
         for held in ('legacy.ts', '.security/old.py', '.githooks/old'):
             self.assertNotIn(held, out)
 

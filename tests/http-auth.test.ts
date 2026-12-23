@@ -4,12 +4,19 @@ import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { loadOrCreateHttpAuthToken } from "../src/mcp/httpAuth.js";
 
+const keychain = vi.hoisted(() => ({ saved: true }));
+
 vi.mock("node:child_process", async (original) => {
   const actual: Record<string, unknown> = await original();
-  return { ...actual, execFileSync: () => Buffer.from("FAKE_KEYCHAIN_TOKEN\n") };
+  const execFileSync = (_file: string, args: string[]) => {
+    if (args[0] === "find-generic-password" && !keychain.saved) throw new Error("item not found");
+    return Buffer.from("FAKE_KEYCHAIN_TOKEN\n");
+  };
+  return { ...actual, execFileSync };
 });
 
 it("takes the server token from the variable without a Keychain read, else from the Keychain, else creates and stores one without logging it", () => {
+  vi.stubEnv("ALEXA_ECHO_MCP_TOKEN", "FAKE_PROCESS_TOKEN");
   const saved = "FAKE_KEYCHAIN_TOKEN";
   const read = "find-generic-password -s alexa-echo-mcp-http -a http-auth-token -w";
   const cases: [NodeJS.ProcessEnv, string | null, string, boolean, string[]][] = [
@@ -30,6 +37,7 @@ it("takes the server token from the variable without a Keychain read, else from 
     expect(commands).toEqual(expected);
     expect(logs.join()).not.toContain(token);
   }
+  vi.unstubAllEnvs();
 });
 
 it("http-token prints the Keychain token, never the variable the running server may be using", async () => {
@@ -38,14 +46,18 @@ it("http-token prints the Keychain token, never the variable the running server 
   const output = vi.spyOn(console, "log").mockImplementation(() => {});
   vi.stubEnv("ALEXA_ECHO_MCP_HOME", home);
   vi.stubEnv("ALEXA_ECHO_MCP_TOKEN", "FAKE_ENV_TOKEN");
+  vi.spyOn(console, "error").mockImplementation(() => {});
   process.argv = ["node", "cli", "http-token"];
   try {
     await import("../src/cli.js");
-    expect(output.mock.calls).toEqual([["FAKE_KEYCHAIN_TOKEN"]]);
+    keychain.saved = false;
+    vi.resetModules();
+    await import("../src/cli.js");
+    expect(output.mock.calls).toEqual([["FAKE_KEYCHAIN_TOKEN"], [expect.stringMatching(/^[0-9a-f]{64}$/)]]);
   } finally {
     process.argv = argv;
     vi.unstubAllEnvs();
-    output.mockRestore();
+    vi.restoreAllMocks();
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
