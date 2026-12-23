@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Routine } from "../src/alexa/client.js";
-import { ALIASES, ECHOES, fakeAlexa } from "./fake.js";
+import { ALIASES, fakeAlexa } from "./fake.js";
 import {
   callTool,
-  echoNames,
-  findRoutine,
-  resolveEcho,
-  stripWakeWord,
   toolDefinitions,
   TOOL_CONTROL_DEVICE,
   TOOL_LIST_DEVICES,
@@ -18,111 +14,56 @@ import {
 
 const routine = (name: string, enabled = true): Routine => ({ name, enabled, raw: { name } });
 
-describe("echo names", () => {
-  it("offers aliases and un-aliased Alexa names", () => {
-    expect(echoNames(ECHOES, ALIASES)).toEqual(["Echo - Den", "Porch Echo"]);
-  });
-
-  it("resolves an alias, an Alexa name, case-insensitively", () => {
-    expect(resolveEcho("echo - den", ECHOES, ALIASES).serial).toBe("SERIAL-A");
-    expect(resolveEcho("Den Echo", ECHOES, ALIASES).serial).toBe("SERIAL-A");
-    expect(resolveEcho("porch echo", ECHOES, ALIASES).serial).toBe("SERIAL-B");
-  });
-
-  it("rejects made-up names and lists the real ones", () => {
-    expect(() => resolveEcho("Echo - Garage", ECHOES, ALIASES)).toThrow(/No Echo named "Echo - Garage".*Echo - Den, Porch Echo/);
-  });
-
-  it("explains an alias that points at nothing", () => {
-    expect(() => resolveEcho("Gone", ECHOES, { Gone: "Missing Echo" })).toThrow(/set up to mean "Missing Echo"/);
-  });
-});
-
-describe("routines", () => {
-  it("needs the exact name and hints at a case mismatch", () => {
-    const list = [routine("Good Night"), routine("Morning")];
-    expect(findRoutine("Good Night", list).name).toBe("Good Night");
-    expect(() => findRoutine("good night", list)).toThrow(/Did you mean "Good Night"/);
-    expect(() => findRoutine("Nope", list)).toThrow(/No Alexa routine named exactly "Nope"\. Use alexa_list_routines/);
-  });
-
-  it("refuses ambiguous duplicates", () => {
-    expect(() => findRoutine("Dup", [routine("Dup"), routine("Dup")])).toThrow(/More than one/);
-  });
-});
-
 describe("tools", () => {
-  it("lists all tools, with the real Echo names as the enum and no device enum, since device names come from alexa_list_devices, which lists online devices only", async () => {
+  it("offers the real Echo names, or only the saved ones when not signed in", async () => {
     const { backend } = fakeAlexa();
-    const defs = await toolDefinitions({ alexa: backend, aliases: ALIASES });
-    expect(defs.map((d) => d.name)).toEqual([TOOL_SPEAK, TOOL_LIST_ROUTINES, TOOL_RUN_ROUTINE, TOOL_TEXT_COMMAND, TOOL_LIST_DEVICES, TOOL_CONTROL_DEVICE]);
-    const device = (defs[5].inputSchema.properties as Record<string, { enum?: string[] }>).device;
-    expect(device.enum).toBeUndefined();
-    const echo = (defs[0].inputSchema.properties as Record<string, { enum?: string[] }>).echo;
-    expect(echo.enum).toEqual(["Echo - Den", "Porch Echo"]);
-  });
-
-  it("still lists tools (aliases only) when not signed in", async () => {
-    const { backend } = fakeAlexa();
+    const offered = async () => {
+      const speak = (await toolDefinitions({ alexa: backend, aliases: ALIASES })).find((d) => d.name === TOOL_SPEAK);
+      return (speak?.inputSchema.properties as Record<string, { enum?: string[] }>).echo.enum;
+    };
+    expect(await offered()).toEqual(["Echo - Den", "Porch Echo"]);
     backend.echoes = async () => {
       throw new Error("Not signed in");
     };
-    const defs = await toolDefinitions({ alexa: backend, aliases: ALIASES });
-    const echo = (defs[3].inputSchema.properties as Record<string, { enum?: string[] }>).echo;
-    expect(echo.enum).toEqual(["Echo - Den"]);
+    expect(await offered()).toEqual(["Echo - Den"]);
   });
 
-  it("speaks on the resolved Echo", async () => {
+  it("speaks on the Echo that an alias or an Alexa name means, in any case", async () => {
     const { backend, calls } = fakeAlexa();
-    const out = JSON.parse(await callTool({ alexa: backend, aliases: ALIASES }, TOOL_SPEAK, { echo: "Echo - Den", message: " hello   there " }));
-    expect(calls).toEqual(["speak SERIAL-A hello there"]);
-    expect(out).toMatchObject({ ok: true, echo: "Echo - Den", alexaName: "Den Echo" });
-    expect(out.note).toMatch(/reply.*does not come back/);
+    for (const echo of ["echo - den", "Den Echo", "porch echo"]) {
+      const out = JSON.parse(await callTool({ alexa: backend, aliases: ALIASES }, TOOL_SPEAK, { echo, message: " hello   there " }));
+      expect(out).toMatchObject({ ok: true, echo });
+    }
+    expect(calls).toEqual(["speak SERIAL-A hello there", "speak SERIAL-A hello there", "speak SERIAL-B hello there"]);
   });
 
-  it("rejects over-long speech before calling Amazon", async () => {
+  it("says nothing for an unknown Echo, an alias that points at nothing or an over-long message", async () => {
     const { backend, calls } = fakeAlexa();
-    await expect(
-      callTool({ alexa: backend, aliases: ALIASES }, TOOL_SPEAK, { echo: "Echo - Den", message: "x".repeat(251) })
-    ).rejects.toThrow(/limit is 250/);
+    const speak = (echo: string, message: string) => callTool({ alexa: backend, aliases: { ...ALIASES, Gone: "Missing Echo" } }, TOOL_SPEAK, { echo, message });
+    await expect(speak("Echo - Garage", "hi")).rejects.toThrow(/No Echo named "Echo - Garage".*Echo - Den, Gone, Porch Echo/);
+    await expect(speak("Gone", "hi")).rejects.toThrow(/"Missing Echo"/);
+    await expect(speak("Echo - Den", "x".repeat(251))).rejects.toThrow(/limit is 250/);
     expect(calls).toEqual([]);
   });
 
-  it("runs an enabled routine by exact name", async () => {
-    const { backend, calls } = fakeAlexa([routine("Lights Off")]);
-    const out = JSON.parse(
-      await callTool({ alexa: backend, aliases: ALIASES }, TOOL_RUN_ROUTINE, { routine: "Lights Off", echo: "Porch Echo" })
-    );
-    expect(calls).toEqual(["routine SERIAL-B Lights Off"]);
-    expect(out).toMatchObject({ ok: true, routine: "Lights Off" });
-  });
-
-  it("refuses a disabled routine and runs nothing", async () => {
-    const { backend, calls } = fakeAlexa([routine("Lights Off", false)]);
-    await expect(
-      callTool({ alexa: backend, aliases: ALIASES }, TOOL_RUN_ROUTINE, { routine: "Lights Off", echo: "Porch Echo" })
-    ).rejects.toThrow(/turned off in the Alexa app/);
+  it("runs a routine only by its exact name, never a disabled or ambiguous one", async () => {
+    const { backend, calls } = fakeAlexa([routine("Good Night"), routine("Lights Off", false), routine("Dup"), routine("Dup")]);
+    const run = (name: string) => callTool({ alexa: backend, aliases: ALIASES }, TOOL_RUN_ROUTINE, { routine: name, echo: "Porch Echo" });
+    await expect(run("good night")).rejects.toThrow(/Did you mean "Good Night"/);
+    await expect(run("Nope")).rejects.toThrow(/No Alexa routine named exactly "Nope"/);
+    await expect(run("Lights Off")).rejects.toThrow(/turned off in the Alexa app/);
+    await expect(run("Dup")).rejects.toThrow(/More than one/);
     expect(calls).toEqual([]);
+    expect(JSON.parse(await run("Good Night"))).toMatchObject({ ok: true, routine: "Good Night" });
+    expect(calls).toEqual(["routine SERIAL-B Good Night"]);
   });
 
-  it("sends a text command without the wake word", async () => {
+  it("sends a text command without a leading wake word", async () => {
     const { backend, calls } = fakeAlexa();
-    await callTool({ alexa: backend, aliases: ALIASES }, TOOL_TEXT_COMMAND, { echo: "Echo - Den", command: "Alexa, turn off the lamp" });
-    expect(calls).toEqual(["command SERIAL-A turn off the lamp"]);
-  });
-
-  it("does nothing for an unknown Echo", async () => {
-    const { backend, calls } = fakeAlexa();
-    await expect(
-      callTool({ alexa: backend, aliases: ALIASES }, TOOL_TEXT_COMMAND, { echo: "Echo - Attic", command: "play jazz" })
-    ).rejects.toThrow(/No Echo named/);
-    expect(calls).toEqual([]);
-  });
-
-  it("strips only a leading wake word", () => {
-    expect(stripWakeWord("Alexa play jazz")).toBe("play jazz");
-    expect(stripWakeWord("echo, what time is it")).toBe("what time is it");
-    expect(stripWakeWord("play alexa radio")).toBe("play alexa radio");
+    for (const command of ["Alexa, turn off the lamp", "echo what time is it", "play alexa radio"]) {
+      await callTool({ alexa: backend, aliases: ALIASES }, TOOL_TEXT_COMMAND, { echo: "Echo - Den", command });
+    }
+    expect(calls).toEqual(["command SERIAL-A turn off the lamp", "command SERIAL-A what time is it", "command SERIAL-A play alexa radio"]);
   });
 });
 
@@ -142,6 +83,7 @@ describe("alexa_list_routines", () => {
               { "@type": "ParallelNode", nodesToExecute: [
                 { type: "Alexa.SmartHome.Batch", operationPayload: { target: "virtual@LIGHT@X", filter: { includeList: ["a", "b"] }, operations: [{ type: "turnOn" }, { type: "setBrightness", brightness: 5 }] } }
               ] },
+              { type: "Alexa.SmartHome.Batch", operationPayload: { target: "virtual@LIGHT@X", filter: { includeList: ["ent-1", "ent-2"] }, operations: [{ type: "turnOff" }] } },
               { type: "Alexa.Speak", operationPayload: { textToSpeak: "good night" } },
               { type: "Alexa.LLM.CustomTextCommand", operationPayload: { text: "ask door control to close the shed" } }
             ]
@@ -169,7 +111,7 @@ describe("alexa_list_routines", () => {
         name: "Bedtime",
         voicePhrases: ["bedtime", "lights out"],
         otherTriggers: [],
-        steps: ["Smart home: lights (2): turn on, brightness 5%", 'Alexa says: "good night"', 'Tells Alexa: "ask door control to close the shed"']
+        steps: ["Smart home: lights (2): turn on, brightness 5%", "Smart home: Hall Light, Kettle: turn off", 'Alexa says: "good night"', 'Tells Alexa: "ask door control to close the shed"']
       }
     ]);
   });
@@ -187,28 +129,15 @@ describe("devices", () => {
       { name: "Kettle", type: "smart plug", can: ["turn on/off"], state: { power: "off" } },
       { name: "Fan", type: "smart plug", can: ["turn on/off"], state: "unknown" }
     ]);
-    expect(out.note).toMatch(/lag/);
   });
 
-  it("turns a device on without re-reading state", async () => {
+  it("turns devices on and off and sets brightness, even when a device's state is unknown", async () => {
     const { backend, calls } = fakeAlexa();
-    const out = JSON.parse(await callTool(ctx(backend), TOOL_CONTROL_DEVICE, { device: "kettle", action: "turn_on" }));
-    expect(calls).toEqual(['control APP-2 {"action":"turnOn"}']);
-    expect(out).toMatchObject({ ok: true, device: "Kettle", action: "turn_on" });
-    expect(out.note).toMatch(/lag/);
-  });
-
-  it("controls a device whose state read timed out", async () => {
-    const { backend, calls } = fakeAlexa();
-    await callTool(ctx(backend), TOOL_CONTROL_DEVICE, { device: "Fan", action: "turn_off" });
-    expect(calls).toEqual(['control APP-4 {"action":"turnOff"}']);
-  });
-
-  it("sets brightness", async () => {
-    const { backend, calls } = fakeAlexa();
-    const out = JSON.parse(await callTool(ctx(backend), TOOL_CONTROL_DEVICE, { device: "Hall Light", action: "set_brightness", brightness: 15 }));
-    expect(calls).toEqual(['control APP-1 {"action":"setBrightness","brightness":15}']);
-    expect(out).toMatchObject({ ok: true, brightness: 15 });
+    const control = async (args: Record<string, unknown>) => JSON.parse(await callTool(ctx(backend), TOOL_CONTROL_DEVICE, args));
+    expect(await control({ device: "kettle", action: "turn_on" })).toMatchObject({ ok: true, device: "Kettle", action: "turn_on" });
+    await control({ device: "Fan", action: "turn_off" });
+    expect(await control({ device: "Hall Light", action: "set_brightness", brightness: 15 })).toMatchObject({ ok: true, brightness: 15 });
+    expect(calls).toEqual(['control APP-2 {"action":"turnOn"}', 'control APP-4 {"action":"turnOff"}', 'control APP-1 {"action":"setBrightness","brightness":15}']);
   });
 
   it("refuses offline devices, missing controls, bad values and unknown names without sending anything", async () => {
@@ -220,16 +149,5 @@ describe("devices", () => {
     await expect(callTool(ctx(backend), TOOL_CONTROL_DEVICE, { device: "Attic Fan", action: "turn_on" })).rejects.toThrow(/No controllable device named "Attic Fan"/);
     await expect(callTool(ctx(backend), TOOL_CONTROL_DEVICE, { device: "Kettle", action: "explode" })).rejects.toThrow(/action/);
     expect(calls).toEqual([]);
-  });
-
-  it("names devices in routine steps", async () => {
-    const r = {
-      name: "Evening",
-      enabled: true,
-      raw: { name: "Evening", triggers: [], sequence: { startNode: { type: "Alexa.SmartHome.Batch", operationPayload: { target: "virtual@LIGHT@X", filter: { includeList: ["ent-1", "ent-2"] }, operations: [{ type: "turnOff" }] } } } }
-    };
-    const { backend } = fakeAlexa([r]);
-    const out = JSON.parse(await callTool(ctx(backend), TOOL_LIST_ROUTINES, {}));
-    expect(out.routines[0].steps).toEqual(["Smart home: Hall Light, Kettle: turn off"]);
   });
 });

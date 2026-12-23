@@ -1,7 +1,7 @@
 import type { AlexaBackend, EchoDevice, Routine } from "../src/alexa/client.js";
 import type { DeviceState, SmartDevice } from "../src/alexa/devices.js";
 
-export const ECHOES: EchoDevice[] = [
+const ECHOES: EchoDevice[] = [
   { name: "Den Echo", serial: "SERIAL-A", family: "ECHO", online: true },
   { name: "Porch Echo", serial: "SERIAL-B", family: "KNIGHT", online: true }
 ];

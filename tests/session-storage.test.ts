@@ -48,12 +48,14 @@ it('keeps the prior session intact (the root item switches only after every chun
   expect(f.items).toEqual(snapshot);
   expect(f.store.load()).toEqual(previous);
 });
-it('rejects missing or corrupted chunks', () => {
+it('rejects missing or corrupted chunks and data that is no session', () => {
   const f = fixture();
   f.store.save({ localCookie: 'TEST_ONLY', refreshToken: 'TEST_REFRESH' });
   const chunk = [...f.items.keys()].find(key => key !== 'amazon-session')!;
   f.items.set(chunk, 'corrupt');
   expect(f.store.load()).toBeNull();
   f.items.delete(chunk);
+  expect(f.store.load()).toBeNull();
+  f.items.set('amazon-session', Buffer.from('{"nope":1}').toString('base64'));
   expect(f.store.load()).toBeNull();
 });
