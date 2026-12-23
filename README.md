@@ -102,6 +102,8 @@ token, generated on first start and kept in the Keychain (service
 `alexa-echo-mcp-http`, account `http-auth-token`). If the server starts with
 `ALEXA_ECHO_MCP_TOKEN` set and not blank (for example injected by a secrets
 manager), it uses that value instead and never reads the Keychain item.
+Only a missing item (`security` exit 44) creates a new token. A locked or
+failing Keychain is an error, and the saved token is left alone.
 Print the Keychain token with:
 
 ```bash
