@@ -9,7 +9,7 @@ const keychain = vi.hoisted(() => ({ saved: true }));
 vi.mock("node:child_process", async (original) => {
   const actual: Record<string, unknown> = await original();
   const execFileSync = (_file: string, args: string[]) => {
-    if (args[0] === "find-generic-password" && !keychain.saved) throw new Error("item not found");
+    if (args[0] === "find-generic-password" && !keychain.saved) throw Object.assign(new Error("item not found"), { status: 44 });
     return Buffer.from("FAKE_KEYCHAIN_TOKEN\n");
   };
   return { ...actual, execFileSync };
@@ -30,7 +30,7 @@ it("takes the server token from the variable without a Keychain read, else from 
     const logs: string[] = [];
     const execFileSync = ((_file: string, args: string[]) => {
       commands.push(args.join(" "));
-      if (args[0] === "find-generic-password" && item === null) throw new Error("item not found");
+      if (args[0] === "find-generic-password" && item === null) throw Object.assign(new Error("item not found"), { status: 44 });
       return Buffer.from(`${item}\n`);
     }) as never;
     expect(loadOrCreateHttpAuthToken({ env, execFileSync, randomBytes: (() => Buffer.alloc(32, 0xab)) as never, log: (m) => logs.push(m) })).toEqual({ token, generated });
@@ -38,6 +38,29 @@ it("takes the server token from the variable without a Keychain read, else from 
     expect(logs.join()).not.toContain(token);
   }
   vi.unstubAllEnvs();
+});
+
+it("only a missing Keychain item (exit 44) makes a new token; a locked or failing Keychain is an error in bounded time", () => {
+  for (const status of [44, 36, 51, 1, undefined]) {
+    const commands: string[] = [];
+    let timeout: unknown;
+    const exec = ((_file: string, args: string[], options: { timeout?: number }) => {
+      commands.push(args[0]);
+      if (args[0] !== "find-generic-password") return Buffer.from("");
+      timeout = options.timeout;
+      throw Object.assign(new Error("security failed FAKE_KEYCHAIN_TOKEN"), { status });
+    }) as never;
+    let outcome = "";
+    try {
+      outcome = String(loadOrCreateHttpAuthToken({ env: {}, execFileSync: exec, log: () => {} }).generated);
+    } catch (error) {
+      outcome = String(error);
+    }
+    expect(commands).toEqual(status === 44 ? ["find-generic-password", "-i"] : ["find-generic-password"]);
+    expect(outcome).toMatch(status === 44 ? /^true$/ : /Keychain read failed/);
+    expect(outcome).not.toContain("FAKE");
+    expect(timeout).toBeGreaterThan(0);
+  }
 });
 
 it("http-token prints the Keychain token, never the variable the running server may be using", async () => {
