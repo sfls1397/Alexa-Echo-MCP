@@ -28,7 +28,7 @@ The public npm registry still lists `alexa-remote2` 8.1.1, `alexa-cookie2` 5.0.6
 
 The four existing historical exceptions were due to expire on 2026-11-10. The standing weekly re-check requires a 30-day extension when no patched path exists and expiry is within seven days, so their expiry is extended to 2026-12-10. Package names, fingerprints, reasons and tracking scope remain unchanged. These entries do not accept any new or changed finding, and do not change the production dependencies or runtime. The weekly re-check remains in place.
 
-Separately, the production lockfile's `follow-redirects` 1.16.1 triggered GHSA-mrwp-f3q8-3g9p (https://github.com/advisories/GHSA-mrwp-f3q8-3g9p). It is updated to the patched 1.16.2 within `http-proxy`'s existing dependency range. No exception is added for this finding, and `alexa-remote2` remains 8.1.1. Loopback-only regression tests cover same-realm and cross-realm sensitive-header lists with object and array headers, preserving harmless headers while removing sensitive headers on cross-origin redirects.
+Separately, the production lockfile's `follow-redirects` 1.16.1 triggered GHSA-mrwp-f3q8-3g9p (https://github.com/advisories/GHSA-mrwp-f3q8-3g9p). It is updated to the patched 1.16.2 within `http-proxy`'s existing dependency range. No exception is added for this finding, and `alexa-remote2` remains 8.1.1. The production `npm audit` in the merge gate reports 1.16.1 as high, so a lockfile that goes back to it is blocked.
 
 ### 2026-11-17 Picomatch Advisory Re-check
 

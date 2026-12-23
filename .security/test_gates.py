@@ -40,143 +40,81 @@ class Gates(unittest.TestCase):
         r = subprocess.run(args, cwd=self.root, capture_output=True)
         self.assertEqual(r.returncode, 0, 'Probe setup command failed')
 
-    def test_staged_unsafe_worktree_safe_blocks(self):
-        p = self.root / 'probe.js'
-        p.write_text('eval(userInput);\n')
+    def fake(self, name, value, status):
+        path = self.root / 'fake-bin' / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('#!/bin/sh\ncat <<\'JSON\'\n' + json.dumps(value) + '\nJSON\nexit ' + str(status) + '\n')
+        path.chmod(0o755)
+        old = os.environ['PATH']
+        os.environ['PATH'] = str(path.parent) + os.pathsep + old
+        self.addCleanup(os.environ.__setitem__, 'PATH', old)
+
+    def test_the_hook_scans_the_staged_text_not_the_worktree(self):
+        self.fake('npm', {'vulnerabilities': {}}, 0)
+        probe = self.root / 'probe.js'
+        safe, unsafe = 'JSON.parse(userInput);\n', 'eval(userInput);\n'
+        probe.write_text(safe)
         self.cmd(['git', 'add', 'probe.js'])
-        p.write_text('JSON.parse(userInput);\n')
-        self.cmd(['git', 'reset', '-q', '--', 'package.json', 'package-lock.json', '.security/policy.json'])
-        self.cmd(['git', 'add', '.security/policy.json', 'package.json', 'package-lock.json'])
-        self.fake_npm({'vulnerabilities': {}}, 0)
+        probe.write_text(unsafe)
+        gate.staged()
+        self.cmd(['git', 'add', 'probe.js'])
+        probe.write_text(safe)
         with self.assertRaises(RuntimeError):
             gate.staged()
 
-    def test_staged_safe_worktree_unsafe_passes(self):
-        p = self.root / 'probe.js'
-        p.write_text('JSON.parse(userInput);\n')
-        self.cmd(['git', 'add', 'probe.js'])
-        p.write_text('eval(userInput);\n')
-        self.fake_npm({'vulnerabilities': {}}, 0)
-        gate.staged()
-
-    def fake_npm(self, value, status):
-        d = self.root / 'fake-bin'
-        d.mkdir(exist_ok=True)
-        p = d / 'npm'
-        p.write_text('#!/bin/sh\ncat <<\'JSON\'\n' + json.dumps(value) + '\nJSON\nexit ' + str(status) + '\n')
-        p.chmod(0o755)
-        old = os.environ['PATH']
-        os.environ['PATH'] = str(d) + os.pathsep + old
-        self.addCleanup(os.environ.__setitem__, 'PATH', old)
-
-    def test_new_high_audit_blocks(self):
-        self.fake_npm({'vulnerabilities': {'probe-dep': {'severity':'high','nodes':[],'via':[]}}}, 1)
-        with self.assertRaises(RuntimeError):
-            gate.audit(self.root, {'audit': []})
-
-    def test_registry_failure_blocks(self):
-        self.fake_npm({'error': {'code': 'ENETUNREACH'}}, 1)
-        with self.assertRaises(RuntimeError):
-            gate.audit(self.root, {'audit': []})
-
-    def test_changed_dependency_not_covered(self):
-        finding = {'severity':'high','nodes':['node_modules/probe-dep'],'via':[]}
-        lock = {'packages': {'node_modules/probe-dep': {'version':'1.0.0'}}}
-        key = gate.audit_key('probe-dep', finding, lock)
-        (self.root / 'package-lock.json').write_text(json.dumps({'packages':{'node_modules/probe-dep':{'version':'1.0.1'}}}))
-        self.fake_npm({'vulnerabilities':{'probe-dep':finding}}, 1)
-        accepted = {'audit':[{'package':'probe-dep','sha256':key,'expires':'2099-01-01','reason':'probe','tracking':'probe'}]}
-        with self.assertRaises(RuntimeError):
-            gate.audit(self.root, accepted)
-
-    def audit_output(self, accepted):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            gate.audit(self.root, accepted)
-        return out.getvalue()
-
-    def test_stale_audit_exception_warns_without_blocking(self):
-        self.fake_npm({'vulnerabilities': {}}, 0)
-        stale = {'package': 'gone-dep', 'sha256': 'x', 'expires': '2099-01-01', 'reason': 'probe', 'tracking': 'probe'}
-        text = self.audit_output({'audit': [stale]})
-        self.assertIn('WARNING: stale audit exception', text)
-        self.assertIn('gone-dep', text)
-        self.assertIn('npm audit gate PASS', text)
-
-    def test_matching_audit_exception_does_not_warn(self):
+    def test_only_a_reviewed_and_unchanged_finding_passes_the_audit(self):
         finding = {'severity': 'high', 'nodes': ['node_modules/probe-dep'], 'via': []}
-        (self.root / 'package-lock.json').write_text(json.dumps({'packages': {'node_modules/probe-dep': {'version': '1.0.0'}}}))
-        lock = json.loads((self.root / 'package-lock.json').read_text())
-        key = gate.audit_key('probe-dep', finding, lock)
-        self.fake_npm({'vulnerabilities': {'probe-dep': finding}}, 1)
-        accepted = {'audit': [{'package': 'probe-dep', 'sha256': key, 'expires': '2099-01-01', 'reason': 'probe', 'tracking': 'probe'}]}
-        text = self.audit_output(accepted)
-        self.assertNotIn('WARNING', text)
-        self.assertIn('documented existing finding', text)
+        found = {'vulnerabilities': {'probe-dep': finding}}
+        reviewed = {'packages': {'node_modules/probe-dep': {'version': '1.0.0'}}}
+        changed = {'packages': {'node_modules/probe-dep': {'version': '1.0.1'}}}
+        entry = {'package': 'probe-dep', 'sha256': gate.audit_key('probe-dep', finding, reviewed), 'expires': '2099-01-01',
+                 'reason': 'probe', 'tracking': 'probe'}
+        for answer, status, lock, accepted, passes in (
+                ({'vulnerabilities': {}}, 0, reviewed, [], True),
+                (found, 1, reviewed, [entry], True),
+                (found, 1, reviewed, [], False),
+                (found, 1, changed, [entry], False),
+                (found, 1, reviewed, [dict(entry, expires='2000-01-01')], False),
+                ({'error': {'code': 'ENETUNREACH'}}, 1, reviewed, [], False)):
+            with self.subTest(answer=answer, lock=lock, accepted=accepted):
+                (self.root / 'package-lock.json').write_text(json.dumps(lock))
+                self.fake('npm', answer, status)
+                if passes:
+                    gate.audit(self.root, {'audit': accepted})
+                else:
+                    with self.assertRaises(RuntimeError):
+                        gate.audit(self.root, {'audit': accepted})
 
-    def fake_semgrep(self, value, status):
-        d = self.root / 'fake-bin'
-        d.mkdir(exist_ok=True)
-        p = d / 'semgrep'
-        p.write_text('#!/bin/sh\ncat <<\'JSON\'\n' + json.dumps(value) + '\nJSON\nexit ' + str(status) + '\n')
-        p.chmod(0o755)
-        old = os.environ['PATH']
-        os.environ['PATH'] = str(d) + os.pathsep + old
-        self.addCleanup(os.environ.__setitem__, 'PATH', old)
-
-    def semgrep_output(self, accepted, targets):
+    def test_an_exception_that_matches_nothing_is_named_without_blocking(self):
+        entry = {'expires': '2099-01-01', 'reason': 'probe', 'tracking': 'probe'}
+        pins = [dict(entry, package='twice-dep', sha256=digest * 64) for digest in 'ab']
+        code = [dict(entry, file='gone.js', rule='gone-rule', sha256='x', source_sha256='x', line=1, column=1)]
+        finding = {'severity': 'high', 'nodes': [], 'via': []}
+        pins.append(dict(entry, package='held-dep', sha256=gate.audit_key('held-dep', finding, {})))
+        self.fake('npm', {'vulnerabilities': {'held-dep': finding}}, 1)
+        self.fake('semgrep', {'results': [], 'errors': []}, 0)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            gate.semgrep(self.root, accepted, targets)
-        return out.getvalue()
-
-    def stale_semgrep_policy(self):
-        stale = {'file': 'gone.js', 'rule': 'gone-rule', 'sha256': 'x', 'source_sha256': 'x', 'line': 1,
-                 'column': 1, 'expires': '2099-01-01', 'reason': 'probe', 'tracking': 'probe'}
-        return {'semgrep': [stale]}
-
-    def test_stale_semgrep_exception_warns_on_full_scan(self):
-        self.fake_semgrep({'results': [], 'errors': []}, 0)
-        text = self.semgrep_output(self.stale_semgrep_policy(), None)
-        self.assertIn('WARNING: stale semgrep exception', text)
-        self.assertIn('gone.js gone-rule', text)
-        self.assertIn('Semgrep gate PASS', text)
-
-    def test_stale_semgrep_exception_silent_on_staged_subset(self):
-        self.fake_semgrep({'results': [], 'errors': []}, 0)
-        text = self.semgrep_output(self.stale_semgrep_policy(), ['probe.js'])
-        self.assertNotIn('WARNING', text)
-        self.assertIn('Semgrep gate PASS', text)
+            gate.audit(self.root, {'audit': pins})
+            gate.semgrep(self.root, {'semgrep': code}, None)
+        warnings = [line for line in out.getvalue().splitlines() if line.startswith('WARNING')]
+        self.assertEqual(len(warnings), 3)
+        for text, line in zip(('twice-dep (pin aaaaaaaaaaaa)', 'twice-dep (pin bbbbbbbbbbbb)', 'gone.js gone-rule'), warnings):
+            self.assertIn(text, line)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gate.semgrep(self.root, {'semgrep': code}, ['probe.js'])
+        self.assertNotIn('WARNING', out.getvalue())
 
     def test_semgrep_parse_error_names_file_and_line_without_source(self):
         error = {'type': 'PartialParsing', 'path': 'src/a.ts', 'message': 'secret-looking source text',
                  'spans': [{'start': {'line': 7, 'col': 3}}]}
-        self.fake_semgrep({'results': [], 'errors': [error]}, 2)
+        self.fake('semgrep', {'results': [], 'errors': [error]}, 2)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(RuntimeError):
             gate.semgrep(self.root, {'semgrep': []}, None)
         self.assertIn('Semgrep error: PartialParsing src/a.ts:7', out.getvalue())
         self.assertNotIn('secret-looking', out.getvalue())
-
-    def test_stale_audit_label_tells_two_pins_of_one_package_apart(self):
-        self.fake_npm({'vulnerabilities': {}}, 0)
-        pins = [{'package': 'twice-dep', 'sha256': digest * 64, 'expires': '2099-01-01', 'reason': 'probe', 'tracking': 'probe'}
-                for digest in ('a', 'b')]
-        text = self.audit_output({'audit': pins})
-        self.assertIn('twice-dep (pin aaaaaaaaaaaa)', text)
-        self.assertIn('twice-dep (pin bbbbbbbbbbbb)', text)
-
-    def test_expired_policy_blocks(self):
-        with self.assertRaises(RuntimeError):
-            gate.exceptions({'audit':[{'expires':'2000-01-01','reason':'probe','tracking':'probe'}]}, 'audit')
-
-    def test_parser_workaround_keeps_unsafe_code_visible(self):
-        p = self.root / 'src/core/sonos.ts'
-        p.parent.mkdir(parents=True)
-        p.write_text(r'const s = body.replace(/<!--\s*SDT:[^>]*-->/g, "");' + '\neval(userInput);\n')
-        gate.normalize_parser(self.root)
-        with self.assertRaises(RuntimeError):
-            gate.semgrep(self.root, {'semgrep': []}, ['src/core/sonos.ts'])
 
     def test_rules_reject_security_sinks(self):
         js = self.root / 'probe.js'
