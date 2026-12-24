@@ -94,6 +94,12 @@ sh "$(npm root -g)/alexa-echo-mcp/examples/install-launchagent.sh" "$(command -v
 
 From a clone, after `npm run build`: `sh examples/install-launchagent.sh "$(command -v node)"`.
 
+Run it again after an upgrade. If you put a wrapper in front of the command
+(for example a secrets manager that injects `ALEXA_ECHO_MCP_TOKEN`), a
+reinstall keeps it. If the installed command is not one the script wrote, it
+stops and leaves the file and the running server alone; move the plist aside
+to replace it. Other edits to the plist are not kept.
+
 This installs `com.alexa-echo-mcp.server` (KeepAlive). It serves Streamable
 HTTP MCP on `0.0.0.0:8426/mcp` (all network interfaces; set `serverHost` to
 `127.0.0.1` to accept only clients on this Mac), logging to

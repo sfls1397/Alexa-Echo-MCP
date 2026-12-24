@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.6
+
+- `examples/install-launchagent.sh` keeps a wrapper already around the server command (for example a secrets manager that injects `ALEXA_ECHO_MCP_TOKEN`) when you reinstall. Before, a reinstall dropped it. If the installed command is not one the script wrote, it now stops and leaves the file and the running server alone.
+
 ## 1.3.5
 
 - A Keychain read failure other than "item not found" (a locked keychain, denied access) now stops `serve` and `http-token` with an error instead of being treated as a missing token. Before, it would generate a new token and overwrite the saved one, which locked out every client. Only `security` exit 44 creates a token.
