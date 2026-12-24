@@ -16,10 +16,11 @@ it.skipIf(process.platform !== "darwin")("a reinstall keeps the wrapper around n
     "repo/examples/install-launchagent.sh": source("install-launchagent.sh").replace(LABEL, PROBE_LABEL),
     [`repo/examples/${PROBE_LABEL}.plist`]: source(`${LABEL}.plist`),
     "repo/dist/cli.js": "",
+    "stub/node": "#!/bin/sh\n",
     "stub/launchctl": "#!/bin/sh\necho \"$1\" >> \"$HOME/launchctl.log\"\n[ \"$1\" != print ]\n",
   };
   const env = { HOME: at("home"), PATH: `${at("stub")}:/usr/bin:/bin` };
-  const install = () => spawnSync("sh", [at("repo/examples/install-launchagent.sh"), "/bin/echo"], { env, encoding: "utf8" });
+  const install = () => spawnSync("sh", [at("repo/examples/install-launchagent.sh"), at("stub/node")], { env, encoding: "utf8" });
   const command = (...words: string[]) => {
     fs.writeFileSync(plist, "<plist version=\"1.0\"><dict/></plist>");
     execFileSync("plutil", ["-insert", "ProgramArguments", "-json", JSON.stringify(words), plist]);
@@ -35,13 +36,18 @@ it.skipIf(process.platform !== "darwin")("a reinstall keeps the wrapper around n
     command(...wrapper, "/old/node", "--no-deprecation", "/old/bin/alexa-echo-mcp.js", "serve");
     expect([install().status, install().status]).toEqual([0, 0]);
     const script = expect.stringMatching(/\/repo\/bin\/alexa-echo-mcp\.js$/) as unknown;
-    expect(installed()).toEqual([...wrapper, "/bin/echo", "--no-deprecation", script, "serve"]);
+    expect(installed()).toEqual([...wrapper, at("stub/node"), "--no-deprecation", script, "serve"]);
 
-    command("/bin/sh", "-c", "exec node --no-deprecation /old/bin/alexa-echo-mcp.js serve");
-    const before = fs.readFileSync(plist, "utf8");
     fs.rmSync(at("home/launchctl.log"));
-    expect(install().status).toBe(1);
-    expect(fs.readFileSync(plist, "utf8")).toBe(before);
+    for (const unknown of [
+      ["/bin/sh", "-c", "exec node --no-deprecation /old/bin/alexa-echo-mcp.js serve"],
+      ["/old/node", "--max-old-space-size=256", "--no-deprecation", "/old/bin/alexa-echo-mcp.js", "serve"],
+    ]) {
+      command(...unknown);
+      const before = fs.readFileSync(plist, "utf8");
+      expect(install().status).toBe(1);
+      expect(fs.readFileSync(plist, "utf8")).toBe(before);
+    }
     expect(fs.existsSync(at("home/launchctl.log"))).toBe(false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
