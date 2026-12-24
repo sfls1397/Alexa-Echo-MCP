@@ -8,13 +8,7 @@ Offline ruleset v1 has 13 reviewed JavaScript/TypeScript and Python rules for dy
 
 ## Dependency Findings
 
-- `alexa-cookie2` low, installed 5.0.6: via cookie. The high picomatch-chain finding was cleared on 2026-11-18 (advisory withdrawn, exception removed); the low `cookie` finding remains below the configured high threshold, reported, not suppressed.
-
-- `alexa-remote2` low, installed 8.1.1: via alexa-cookie2. Below the configured high threshold; reported, not suppressed.
-
-- `cookie` low, installed 0.6.0: cookie accepts cookie name, path, and domain with out of bounds characters (https://github.com/advisories/GHSA-pxg6-pf52-xh8x). Below the configured high threshold; reported, not suppressed.
-
-
+No open dependency advisory as of 2026-12-23: `npm audit` reports none at the root or in `.lint`; see the 2026-12-23 note below.
 
 - `picomatch` 2.3.2 (and the `http-proxy-middleware` 2.0.10 / `micromatch` 4.0.8 chain): GHSA-fc5q-39xc-vjpf was withdrawn by GitHub on 2026-11-18; production audit no longer reports it, so the four 2026-11-17 exceptions were removed (see the 2026-11-18 note below).
 
@@ -50,6 +44,10 @@ Moderate advisories (below the high threshold; reported, not suppressed): `hono`
 The dev-only test runner moves from `vitest` 2.1.9 to 5.1.1 (with `vite` 8.3.8, its peer), clearing the critical `tinypool`/`vitest` advisories (GHSA-5gmw-xhrv-c9v3, GHSA-5xrq-8626-4rwp) and the `vite`/`esbuild` advisories that only a full `npm audit` reported. Vite 8 needs Node 20.19+ or 22.12+ for development and CI; the published package still requires Node 22.5+ at runtime. Tests (52), typecheck and build pass unchanged.
 
 Picomatch re-check on 2026-11-18: no patched `picomatch` was published (4.0.7 is still latest, `alexa-cookie2` 5.0.6 and `alexa-remote2` 8.1.1 are still latest), but GitHub withdrew GHSA-fc5q-39xc-vjpf (`first_patched_version` null, `withdrawn_at` 2026-11-18T15:38:56Z), the same way braces was withdrawn on 2026-10-23, and production `npm audit` now reports only the three low findings. The four exceptions (`alexa-cookie2`, `http-proxy-middleware`, `micromatch`, `picomatch`, expiring 2026-12-10) were removed from `policy.json`, so the scan again accepts no audit findings by exception. Withdrawal is not a shipped fix; the reachability review from 2026-11-17 (loopback-only, login-time proxy with a hardcoded non-extglob context) still holds if the advisory is ever reinstated, and any reappearance blocks the gate again.
+
+### 2026-12-23 Lessons Fold: cookie, hono and minimatch
+
+`npm audit fix --package-lock-only` moves `alexa-cookie2` 5.0.6 to 5.0.7 (so `cookie` 0.6.0 goes to 0.7.2, GHSA-pxg6-pf52-xh8x) and `hono` to 4.13.27 (GHSA-fchq-xxfc-3c5m), both inside existing ranges; `package.json` production dependencies are unchanged. The `.lint` tools move `eslint` 10.14.0 to 10.17.0, whose `minimatch` 11.x clears GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4. No forced or breaking upgrade was needed.
 
 ## Code Findings
 
