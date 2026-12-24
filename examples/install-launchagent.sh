@@ -16,7 +16,7 @@ if [ -e "$plist" ]; then
   while [ "$flag" -lt 32 ] && [ "$(installed "$flag")" != --no-deprecation ]; do flag=$((flag + 1)); done
   before=$(installed $((flag - 1))) || before=
   case "${before##*/}" in
-    node | nodejs | node[0-9]*) ;;
+    node | nodejs | node[0-9]* | node-[0-9]*) ;;
     *) flag=0 ;;
   esac
   case "$(installed "$flag") $(installed $((flag + 1))) $(installed $((flag + 2)))" in
