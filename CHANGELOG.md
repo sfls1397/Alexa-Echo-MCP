@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.7
+
+- The LaunchAgent is `ProcessType` `Standard`, not `Background`. macOS throttles a `Background` job, and in a test on a busy Mac tool calls were answered several times slower that way. Run `examples/install-launchagent.sh` again after upgrading; it rewrites the installed plist and keeps a wrapper around the command.
+
 ## 1.3.6
 
 - `examples/install-launchagent.sh` keeps a wrapper already around the server command (for example a secrets manager that injects `ALEXA_ECHO_MCP_TOKEN`) when you reinstall. Before, a reinstall dropped it. If the installed command is not one the script wrote, it now stops and leaves the file and the running server alone.
