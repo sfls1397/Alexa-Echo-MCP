@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 const LABEL = "com.alexa-echo-mcp.server";
 const PROBE_LABEL = "com.alexa-echo-mcp.install-test";
 
-it.skipIf(process.platform !== "darwin")("a reinstall keeps the wrapper around node and leaves a command it did not write alone", () => {
+it.skipIf(process.platform !== "darwin")("a reinstall keeps the wrapper around node, installs an unthrottled Standard job and leaves a command it did not write alone", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alexa-echo-mcp-install-"));
   const at = (name: string) => path.join(dir, name);
   const source = (name: string) => fs.readFileSync(path.resolve(import.meta.dirname, "..", "examples", name), "utf8");
@@ -37,6 +37,7 @@ it.skipIf(process.platform !== "darwin")("a reinstall keeps the wrapper around n
     expect([install().status, install().status]).toEqual([0, 0]);
     const script = expect.stringMatching(/\/repo\/bin\/alexa-echo-mcp\.js$/) as unknown;
     expect(installed()).toEqual([...wrapper, at("stub/node"), "--no-deprecation", script, "serve"]);
+    expect(execFileSync("plutil", ["-extract", "ProcessType", "raw", "-o", "-", plist], { encoding: "utf8" }).trim()).toBe("Standard");
 
     fs.rmSync(at("home/launchctl.log"));
     for (const unknown of [
