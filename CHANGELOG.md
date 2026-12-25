@@ -2,7 +2,7 @@
 
 ## 1.3.7
 
-- The LaunchAgent is `ProcessType` `Standard`, not `Background`. macOS throttles a `Background` job, so on a busy Mac the server started slowly and answered tool calls several times slower. Run `examples/install-launchagent.sh` again after upgrading; it rewrites the installed plist and keeps a wrapper around the command.
+- The LaunchAgent is `ProcessType` `Standard`, not `Background`. macOS throttles a `Background` job, and in a test on a busy Mac tool calls were answered several times slower that way. Run `examples/install-launchagent.sh` again after upgrading; it rewrites the installed plist and keeps a wrapper around the command.
 
 ## 1.3.6
 

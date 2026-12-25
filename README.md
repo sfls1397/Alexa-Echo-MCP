@@ -101,8 +101,8 @@ stops and leaves the file and the running server alone; move the plist aside
 to replace it. Other edits to the plist are not kept.
 
 This installs `com.alexa-echo-mcp.server` (KeepAlive, `ProcessType` `Standard`:
-macOS throttles a `Background` job, and on a busy Mac that slowed every call
-a client was waiting on). It serves Streamable
+macOS throttles a `Background` job, and on a busy Mac that made tool calls
+several times slower). It serves Streamable
 HTTP MCP on `0.0.0.0:8426/mcp` (all network interfaces; set `serverHost` to
 `127.0.0.1` to accept only clients on this Mac), logging to
 `~/Library/Logs/alexa-echo-mcp.server.log`. Every request needs a bearer
