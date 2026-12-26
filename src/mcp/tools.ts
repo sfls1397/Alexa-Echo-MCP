@@ -1,5 +1,5 @@
 import type { AlexaBackend, EchoDevice, Routine } from "../alexa/client.js";
-import { describeControls, type SmartDevice } from "../alexa/devices.js";
+import { describeAbilities, type SmartDevice } from "../alexa/devices.js";
 import { summarizeRoutine, type DeviceNames } from "../alexa/routines.js";
 
 export const TOOL_SPEAK = "alexa_speak";
@@ -156,8 +156,12 @@ export async function toolDefinitions(ctx: ToolContext): Promise<ToolDefinition[
     },
     {
       name: TOOL_LIST_DEVICES,
-      description: `List the smart-home devices (lights, plugs, TV, ...) that are online: each one's type, what it can do, and the state Amazon last reported (on/off, brightness; on/off can lag a real change by a minute or more, and may be "unknown"). Read-only. Offline and disabled devices are left out. Use it when the user describes a device instead of naming it exactly ("the coffee thing", "lamps by my desk"): pick by meaning, then call ${TOOL_CONTROL_DEVICE} with the exact name. If more than one could fit, ask.`,
-      inputSchema: { type: "object", properties: {}, additionalProperties: false }
+      description: `List the smart-home devices (lights, plugs, TV, temperature sensors, ...) that are online: each one's type, what it can do, and the state Amazon last reported (on/off, brightness, temperature in Fahrenheit as temperatureF; on/off can lag a real change by a minute or more, and may be "unknown"). Read-only. Offline and disabled devices are left out. Use it when the user describes a device instead of naming it exactly ("the coffee thing", "lamps by my desk"): pick by meaning, then call ${TOOL_CONTROL_DEVICE} with the exact name. If more than one could fit, ask. For a temperature question, set temperature_only so Amazon gets fewer requests.`,
+      inputSchema: {
+        type: "object",
+        properties: { temperature_only: { type: "boolean", description: "Only the devices that report temperature." } },
+        additionalProperties: false
+      }
     },
     {
       name: TOOL_CONTROL_DEVICE,
@@ -227,14 +231,14 @@ export async function callTool(ctx: ToolContext, name: string, args: Record<stri
       return JSON.stringify({ routines });
     }
     case TOOL_LIST_DEVICES: {
-      const devices = (await ctx.alexa.devices()).filter((d) => d.reachable);
+      const devices = (await ctx.alexa.devices()).filter((d) => d.reachable && (args.temperature_only !== true || d.sensesTemperature));
       const states = await ctx.alexa.deviceStates(devices.map((d) => d.applianceId));
       const online = devices
         .filter((d) => states.get(d.applianceId)?.online !== false)
         .map((d) => {
           const st = states.get(d.applianceId);
           const state = st ? Object.fromEntries(Object.entries(st).filter(([k]) => k !== "online")) : "unknown";
-          return { name: d.name, type: d.type, can: describeControls(d.controls), state };
+          return { name: d.name, type: d.type, can: describeAbilities(d), state };
         });
       return JSON.stringify({
         devices: online,
@@ -250,10 +254,10 @@ export async function callTool(ctx: ToolContext, name: string, args: Record<stri
       if (action === "set_brightness") {
         const b = args.brightness;
         if (typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > 100) throw new Error('"brightness" must be a whole number from 0 to 100');
-        if (!device.controls.includes("brightness")) throw new Error(`"${device.name}" (${device.type}) has no brightness control; it can: ${describeControls(device.controls).join(", ")}.`);
+        if (!device.controls.includes("brightness")) throw new Error(`"${device.name}" (${device.type}) has no brightness control; it can: ${describeAbilities(device).join(", ")}.`);
         parameters = { action: "setBrightness", brightness: b };
       } else {
-        if (!device.controls.includes("power")) throw new Error(`"${device.name}" can't be turned on or off; it can: ${describeControls(device.controls).join(", ")}.`);
+        if (!device.controls.includes("power")) throw new Error(`"${device.name}" can't be turned on or off; it can: ${describeAbilities(device).join(", ")}.`);
         parameters = { action: action === "turn_on" ? "turnOn" : "turnOff" };
       }
       if (!device.reachable) throw new Error(`"${device.name}" is offline right now, so it can't be controlled.`);

@@ -6,6 +6,7 @@ export interface SmartDevice {
   entityId: string;
   type: string;
   controls: DeviceControl[];
+  sensesTemperature: boolean;
   reachable: boolean;
 }
 
@@ -13,6 +14,7 @@ export interface DeviceState {
   online: boolean;
   power?: "on" | "off";
   brightness?: number;
+  temperatureF?: number;
 }
 
 type Obj = Record<string, unknown>;
@@ -30,27 +32,34 @@ export function toSmartDevices(items: unknown[]): SmartDevice[] {
     const item = obj(raw);
     const la = obj(item.legacyAppliance);
     const category = String(obj(obj(item.displayCategories).primary).value ?? "");
-    if (category === "ALEXA_VOICE_ENABLED") continue;
     if (la.isEnabled === false) continue;
     const name = typeof item.friendlyName === "string" ? item.friendlyName.trim() : "";
     const applianceId = typeof la.applianceId === "string" ? la.applianceId : "";
     const entityId = typeof la.entityId === "string" ? la.entityId : "";
     if (!name || !applianceId) continue;
+    const interfaces = (Array.isArray(la.capabilities) ? la.capabilities : []).map((c) => String(obj(c).interfaceName ?? ""));
+    const sensesTemperature = interfaces.includes("Alexa.TemperatureSensor");
+    const isSpeaker = category === "ALEXA_VOICE_ENABLED";
     const controls = new Set<DeviceControl>();
-    for (const c of Array.isArray(la.capabilities) ? la.capabilities : []) {
-      const control = INTERFACE_CONTROLS[String(obj(c).interfaceName ?? "")];
+    for (const name of isSpeaker ? [] : interfaces) {
+      const control = INTERFACE_CONTROLS[name];
       if (control) controls.add(control);
     }
-    if (!controls.size) continue;
+    if (!controls.size && !sensesTemperature) continue;
     const types = Array.isArray(la.applianceTypes) ? la.applianceTypes : [];
-    const type = String(types[0] ?? category ?? "device")
+    const type = String(isSpeaker ? "temperature sensor" : (types[0] ?? category ?? "device"))
       .toLowerCase()
       .replace(/_/g, " ")
       .replace(/^smartplug$/, "smart plug");
     const reachable = String(obj(la.applianceNetworkState).reachability ?? "REACHABLE") === "REACHABLE";
-    out.push({ name, applianceId, entityId, type, controls: (["power", "brightness"] as DeviceControl[]).filter((c) => controls.has(c)), reachable });
+    out.push({ name, applianceId, entityId, type, controls: (["power", "brightness"] as DeviceControl[]).filter((c) => controls.has(c)), sensesTemperature, reachable });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function toFahrenheit(value: number, scale: string): number | undefined {
+  const fahrenheit = scale === "CELSIUS" ? (value * 9) / 5 + 32 : scale === "FAHRENHEIT" ? value : undefined;
+  return fahrenheit === undefined ? undefined : Math.round(fahrenheit * 10) / 10;
 }
 
 export function parseDeviceStates(response: unknown): Map<string, DeviceState> {
@@ -70,6 +79,10 @@ export function parseDeviceStates(response: unknown): Map<string, DeviceState> {
       }
       if (c.namespace === "Alexa.PowerController" && c.name === "powerState") state.power = c.value === "ON" ? "on" : "off";
       if (c.namespace === "Alexa.BrightnessController" && c.name === "brightness" && typeof c.value === "number") state.brightness = c.value;
+      if (c.namespace === "Alexa.TemperatureSensor" && c.name === "temperature") {
+        const reading = obj(c.value);
+        if (typeof reading.value === "number") state.temperatureF = toFahrenheit(reading.value, String(reading.scale));
+      }
       if (c.namespace === "Alexa.EndpointHealth" && c.name === "connectivity") {
         const v = obj(c.value).value ?? c.value;
         if (v !== "OK") state.online = false;
@@ -94,6 +107,7 @@ export function checkControlResponse(response: unknown): void {
   }
 }
 
-export function describeControls(controls: DeviceControl[]): string[] {
-  return controls.map((c) => (c === "power" ? "turn on/off" : "brightness 0-100%"));
+export function describeAbilities(device: Pick<SmartDevice, "controls" | "sensesTemperature">): string[] {
+  const controls = device.controls.map((c) => (c === "power" ? "turn on/off" : "brightness 0-100%"));
+  return device.sensesTemperature ? [...controls, "report temperature"] : controls;
 }
