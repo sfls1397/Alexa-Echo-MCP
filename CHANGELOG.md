@@ -2,7 +2,7 @@
 
 ## 1.3.8
 
-- Smart-home state reads return within 2.5 seconds, keeping the inventory and any states that arrived in time. The server logs counts for timeouts, request failures and responses with no state.
+- After loading the smart-home inventory, the server gives each state read a 2.5-second deadline and returns any states that arrived in time. It logs counts for timeouts, request failures and responses with no state.
 
 ## 1.3.7
 
