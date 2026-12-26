@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.9
+
+- `alexa_speak` no longer refuses a message over 250 characters. It splits it at sentence or word ends into the 250-character requests Amazon takes and sends them as one ordered sequence.
+
 ## 1.3.8
 
 - After loading the smart-home inventory, the server gives each state read a 2.5-second deadline and returns any states that arrived in time. It logs counts for timeouts, request failures and responses with no state.

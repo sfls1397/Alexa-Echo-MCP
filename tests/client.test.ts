@@ -170,6 +170,37 @@ describe("AlexaService", () => {
     expect(sent[0]).toMatchObject({ startNode: { operationPayload: { locale: "en-US", textToSpeak: "hi" } } });
     expect(sent[1]).toEqual({ a: { locale: "en-US" }, b: { locale: "fr-FR" } });
   });
+
+  it("speaks a message longer than one Alexa request as ordered parts in one sequence, never refusing it", async () => {
+    const sent: { startNode: { "@type"?: string; nodesToExecute?: { operationPayload: { textToSpeak: string; locale: string } }[] } }[] = [];
+    const fake = {
+      cookieData: SESSION as unknown,
+      serialNumbers: {},
+      on: () => undefined,
+      generateCookie: () => undefined,
+      init: (_o: unknown, cb: (err?: Error) => void) => cb(),
+      createSequenceNode: (command: string, value: string) => {
+        if (value.length > 250) throw new Error("text too long, limit are 250 characters");
+        return { type: command, operationPayload: { locale: "ALEXA_CURRENT_LOCALE", textToSpeak: value } };
+      },
+      sendSequenceCommand: (_s: string, seq: (typeof sent)[number], cb: (err: null) => void) => {
+        sent.push(seq);
+        cb(null);
+      },
+      getAutomationRoutines: () => undefined,
+      stop: () => undefined
+    };
+    const svc = new AlexaService(config, memoryStore(SESSION), () => fake as never, () => {});
+    const message = `${Array.from({ length: 30 }, (_, n) => `Sentence ${n + 1} keeps going.`).join(" ")} ${"x".repeat(600)}`;
+    await svc.speak("s", message);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.startNode["@type"]).toBe("com.amazon.alexa.behaviors.model.SerialNode");
+    const parts = sent[0]?.startNode.nodesToExecute?.map((node) => node.operationPayload) ?? [];
+    expect(parts.length).toBeGreaterThan(3);
+    expect(parts.every((part) => part.textToSpeak.length <= 250 && part.locale === "en-US")).toBe(true);
+    expect(parts.map((part) => part.textToSpeak).join("").replace(/ /g, "")).toBe(message.replace(/ /g, ""));
+    expect(parts[0]?.textToSpeak.endsWith("keeps going.")).toBe(true);
+  });
 });
 
 describe("config", () => {

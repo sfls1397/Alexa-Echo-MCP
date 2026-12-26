@@ -37,14 +37,15 @@ describe("tools", () => {
     expect(calls).toEqual(["speak SERIAL-A hello there", "speak SERIAL-A hello there", "speak SERIAL-B hello there"]);
   });
 
-  it("says nothing for an unknown Echo, an alias that points at nothing or an over-long message", async () => {
+  it("says nothing for an unknown Echo or an alias that points at nothing, and takes a long message", async () => {
     const { backend, calls } = fakeAlexa();
     const speak = (echo: string, message: string) => callTool({ alexa: backend, aliases: { ...ALIASES, Gone: "Missing Echo" } }, TOOL_SPEAK, { echo, message });
     await expect(speak("Echo - Garage", "hi")).rejects.toThrow(/No Echo named "Echo - Garage".*Echo - Den, Gone, Porch Echo/);
     await expect(speak("Gone", "hi")).rejects.toThrow(/"Missing Echo"/);
-    await expect(speak("Echo - Den", "x".repeat(251))).rejects.toThrow(/limit is 250/);
     await expect(callTool({ alexa: backend, aliases: ALIASES }, TOOL_TEXT_COMMAND, { echo: "Echo - Garage", command: "play jazz" })).rejects.toThrow(/No Echo named/);
     expect(calls).toEqual([]);
+    await speak("Echo - Den", "x".repeat(2000));
+    expect(calls).toEqual([`speak SERIAL-A ${"x".repeat(2000)}`]);
   });
 
   it("runs a routine only by its exact name, never a disabled or ambiguous one", async () => {
