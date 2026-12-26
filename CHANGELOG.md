@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.8
+
+- After loading the smart-home inventory, the server gives each state read a 2.5-second deadline and returns any states that arrived in time. It logs counts for timeouts, request failures and responses with no state.
+
 ## 1.3.7
 
 - The LaunchAgent is `ProcessType` `Standard`, not `Background`. macOS throttles a `Background` job, and in a test on a busy Mac tool calls were answered several times slower that way. Run `examples/install-launchagent.sh` again after upgrading; it rewrites the installed plist and keeps a wrapper around the command.
