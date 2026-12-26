@@ -14,6 +14,7 @@ export const NOT_SIGNED_IN =
 const INIT_TIMEOUT_MS = 90_000;
 const STATE_TIMEOUT_MS = 2_500;
 const DEVICE_CACHE_MS = 60_000;
+const SPEAK_REQUEST_MAX = 250;
 const COOKIE_REFRESH_MS = 4 * 24 * 60 * 60 * 1000;
 
 export interface EchoDevice {
@@ -89,6 +90,21 @@ export function toEchoDevices(serialNumbers: Record<string, Record<string, unkno
     out.push({ name, serial, family, online: dev.online === true });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function splitSpeech(text: string): string[] {
+  const parts: string[] = [];
+  let rest = text.replace(/\s+/g, " ").trim();
+  while (rest.length > SPEAK_REQUEST_MAX) {
+    const head = rest.slice(0, SPEAK_REQUEST_MAX + 1);
+    const sentenceEnd = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? ")) + 1;
+    const wordEnd = head.lastIndexOf(" ");
+    const hardEnd = /[\uD800-\uDBFF]$/.test(head.slice(0, SPEAK_REQUEST_MAX)) ? SPEAK_REQUEST_MAX - 1 : SPEAK_REQUEST_MAX;
+    const cut = sentenceEnd > 0 ? sentenceEnd : wordEnd > 0 ? wordEnd : hardEnd;
+    parts.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  return rest ? [...parts, rest] : parts;
 }
 
 export function localizeRoutine(raw: Record<string, unknown>, locale: string): Record<string, unknown> {
@@ -211,23 +227,29 @@ export class AlexaService implements AlexaBackend {
     return this.withRemote(async (remote) => toEchoDevices(remote.serialNumbers));
   }
 
-  private async sendNode(command: "speak" | "textCommand", serial: string, text: string): Promise<void> {
+  private async sendNodes(command: "speak" | "textCommand", serial: string, texts: string[]): Promise<void> {
     await this.withRemote(async (remote) => {
-      const node = remote.createSequenceNode(command, text, serial);
-      if (!node) throw new Error(`alexa-remote2 could not build a ${command} request`);
-      const payload = node.operationPayload as Record<string, unknown> | undefined;
-      if (payload && "locale" in payload) payload.locale = this.config.locale;
-      const sequence = { "@type": "com.amazon.alexa.behaviors.model.Sequence", startNode: node };
+      const nodes = texts.map((text) => {
+        const node = remote.createSequenceNode(command, text, serial);
+        if (!node) throw new Error(`alexa-remote2 could not build a ${command} request`);
+        const payload = node.operationPayload as Record<string, unknown> | undefined;
+        if (payload && "locale" in payload) payload.locale = this.config.locale;
+        return node;
+      });
+      const startNode = nodes.length === 1
+        ? nodes[0]
+        : { "@type": "com.amazon.alexa.behaviors.model.SerialNode", name: null, nodesToExecute: nodes };
+      const sequence = { "@type": "com.amazon.alexa.behaviors.model.Sequence", startNode };
       await promisify((cb) => remote.sendSequenceCommand(serial, sequence, cb));
     });
   }
 
   speak(serial: string, text: string): Promise<void> {
-    return this.sendNode("speak", serial, text);
+    return this.sendNodes("speak", serial, splitSpeech(text));
   }
 
   textCommand(serial: string, text: string): Promise<void> {
-    return this.sendNode("textCommand", serial, text);
+    return this.sendNodes("textCommand", serial, [text]);
   }
 
   async routines(): Promise<Routine[]> {

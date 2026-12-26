@@ -14,7 +14,6 @@ type DeviceAction = (typeof DEVICE_ACTIONS)[number];
 
 const NO_REPLY =
   "The Echo's spoken reply (if any) does not come back here; this only confirms Amazon accepted the request.";
-const SPEAK_MAX = 250;
 const COMMAND_MAX = 250;
 
 export interface ToolContext {
@@ -108,12 +107,12 @@ export async function toolDefinitions(ctx: ToolContext): Promise<ToolDefinition[
   return [
     {
       name: TOOL_SPEAK,
-      description: `Make a named Echo say a message out loud (text-to-speech, up to ${SPEAK_MAX} characters). ${NO_REPLY}`,
+      description: `Make a named Echo say a message out loud (text-to-speech, any length; a long message is spoken in order). ${NO_REPLY}`,
       inputSchema: {
         type: "object",
         properties: {
           echo,
-          message: { type: "string", description: "What the Echo should say.", minLength: 1, maxLength: SPEAK_MAX }
+          message: { type: "string", description: "What the Echo should say.", minLength: 1 }
         },
         required: ["echo", "message"],
         additionalProperties: false
@@ -193,7 +192,7 @@ export async function callTool(ctx: ToolContext, name: string, args: Record<stri
   switch (name) {
     case TOOL_SPEAK: {
       const echoName = requireString(args, "echo");
-      const message = requireString(args, "message", SPEAK_MAX);
+      const message = requireString(args, "message");
       const echo = resolveEcho(echoName, await ctx.alexa.echoes(), ctx.aliases);
       await ctx.alexa.speak(echo.serial, message);
       return JSON.stringify({ ok: true, echo: echoName, alexaName: echo.name, spoke: message, note: NO_REPLY });
