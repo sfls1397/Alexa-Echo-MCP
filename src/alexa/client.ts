@@ -99,7 +99,8 @@ export function splitSpeech(text: string): string[] {
     const head = rest.slice(0, SPEAK_REQUEST_MAX + 1);
     const sentenceEnd = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? ")) + 1;
     const wordEnd = head.lastIndexOf(" ");
-    const cut = sentenceEnd > 0 ? sentenceEnd : wordEnd > 0 ? wordEnd : SPEAK_REQUEST_MAX;
+    const hardEnd = /[\uD800-\uDBFF]$/.test(head.slice(0, SPEAK_REQUEST_MAX)) ? SPEAK_REQUEST_MAX - 1 : SPEAK_REQUEST_MAX;
+    const cut = sentenceEnd > 0 ? sentenceEnd : wordEnd > 0 ? wordEnd : hardEnd;
     parts.push(rest.slice(0, cut).trim());
     rest = rest.slice(cut).trim();
   }

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { AlexaService, NOT_SIGNED_IN, toEchoDevices } from "../src/alexa/client.js";
+import { AlexaService, NOT_SIGNED_IN, toEchoDevices, splitSpeech } from "../src/alexa/client.js";
 import { isRegistrationData, type SessionStore } from "../src/alexa/session.js";
 import { resolveConfig } from "../src/config.js";
 
@@ -200,6 +200,13 @@ describe("AlexaService", () => {
     expect(parts.every((part) => part.textToSpeak.length <= 250 && part.locale === "en-US")).toBe(true);
     expect(parts.map((part) => part.textToSpeak).join("").replace(/ /g, "")).toBe(message.replace(/ /g, ""));
     expect(parts[0]?.textToSpeak.endsWith("keeps going.")).toBe(true);
+  });
+
+  it("never cuts a character in half in a long run with no spaces", () => {
+    const message = `x${"\u{1F600}".repeat(400)}`;
+    const parts = splitSpeech(message);
+    expect(parts.join("")).toBe(message);
+    expect(parts.every((part) => part.length <= 250 && Buffer.from(part, "utf8").toString() === part)).toBe(true);
   });
 });
 
