@@ -8,11 +8,11 @@ const ECHOES: EchoDevice[] = [
 export const ALIASES = { "Echo - Den": "Den Echo" };
 
 export const DEVICES: SmartDevice[] = [
-  { name: "Hall Light", applianceId: "APP-1", entityId: "ent-1", type: "light", controls: ["power", "brightness"], reachable: true },
-  { name: "Kettle", applianceId: "APP-2", entityId: "ent-2", type: "smart plug", controls: ["power"], reachable: true },
-  { name: "Fan", applianceId: "APP-4", entityId: "ent-4", type: "smart plug", controls: ["power"], reachable: true },
-  { name: "Garage Plug", applianceId: "APP-3", entityId: "ent-3", type: "smart plug", controls: ["power"], reachable: true },
-  { name: "Old Lamp", applianceId: "APP-5", entityId: "ent-5", type: "light", controls: ["power"], reachable: false }
+  { name: "Hall Light", applianceId: "APP-1", entityId: "ent-1", type: "light", controls: ["power", "brightness"], sensesTemperature: false, reachable: true },
+  { name: "Kettle", applianceId: "APP-2", entityId: "ent-2", type: "smart plug", controls: ["power"], sensesTemperature: false, reachable: true },
+  { name: "Fan", applianceId: "APP-4", entityId: "ent-4", type: "smart plug", controls: ["power"], sensesTemperature: false, reachable: true },
+  { name: "Garage Plug", applianceId: "APP-3", entityId: "ent-3", type: "smart plug", controls: ["power"], sensesTemperature: false, reachable: true },
+  { name: "Old Lamp", applianceId: "APP-5", entityId: "ent-5", type: "light", controls: ["power"], sensesTemperature: false, reachable: false }
 ];
 
 export function fakeAlexa(routines: Routine[] = []) {

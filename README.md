@@ -10,7 +10,7 @@ LaunchAgent and exposes these tools:
 | `alexa_run_routine` | Run an existing, enabled Alexa routine by its **exact** name, on a named Echo. Disabled routines are refused. |
 | `alexa_text_command` | Send a command to a named Echo as if it had been spoken to it, e.g. "turn off the kitchen light" or "play jazz". |
 | `alexa_list_routines` | Read-only. Lists every enabled routine (disabled ones are left out) with its voice phrases, other triggers and what each step does, in plain words. When you describe what you want ("make it dark for bed") rather than naming a routine, the AI reads this list, picks the routine by meaning, and runs it with `alexa_run_routine`. Routine steps name the devices they touch. |
-| `alexa_list_devices` | Read-only. Lists reachable smart-home devices (lights, plugs, TV, …), what they can do and their last reported state (on/off, brightness), when available. Offline and disabled devices are left out. |
+| `alexa_list_devices` | Read-only. Lists reachable smart-home devices (lights, plugs, TV, …) and Echoes with a built-in thermometer, what they can do and their last reported state (on/off, brightness, `temperatureF`), when available. `temperature_only` lists and reads just the thermometers. Offline and disabled devices are left out. |
 | `alexa_control_device` | Turn an online device on or off, or set a light's brightness (0–100%), by its exact name. Refuses offline devices and controls the device doesn't have, and returns the state afterwards. |
 
 That's all it does. There's no Drop In, calling, or Echo volume/playback

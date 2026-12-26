@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.10
+
+- `alexa_list_devices` now includes Echoes that have a built-in temperature sensor, with their reading in Fahrenheit (`temperatureF`). Before, the list kept only devices that could be switched or dimmed, so the sensors never showed. With `temperature_only` it asks Amazon about those devices alone.
+
 ## 1.3.9
 
 - `alexa_speak` no longer refuses a message over 250 characters. It splits it at sentence or word ends into the 250-character requests Amazon takes and sends them as one ordered sequence.

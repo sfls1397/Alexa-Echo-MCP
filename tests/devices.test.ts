@@ -24,9 +24,9 @@ describe("toSmartDevices", () => {
       item("Away", "LIGHT", ["Alexa.PowerController"], { applianceNetworkState: { reachability: "NOT_REACHABLE" } })
     ]);
     expect(out).toEqual([
-      { name: "Away", applianceId: "APP-Away", entityId: "ent-Away", type: "light", controls: ["power"], reachable: false },
-      { name: "Lamp", applianceId: "APP-Lamp", entityId: "ent-Lamp", type: "light", controls: ["power", "brightness"], reachable: true },
-      { name: "Plug", applianceId: "APP-Plug", entityId: "ent-Plug", type: "smart plug", controls: ["power"], reachable: true }
+      { name: "Away", applianceId: "APP-Away", entityId: "ent-Away", type: "light", controls: ["power"], sensesTemperature: false, reachable: false },
+      { name: "Lamp", applianceId: "APP-Lamp", entityId: "ent-Lamp", type: "light", controls: ["power", "brightness"], sensesTemperature: false, reachable: true },
+      { name: "Plug", applianceId: "APP-Plug", entityId: "ent-Plug", type: "smart plug", controls: ["power"], sensesTemperature: false, reachable: true }
     ]);
   });
 });
@@ -51,6 +51,19 @@ describe("parseDeviceStates", () => {
     expect(states.get("B")).toEqual({ online: false });
     expect(states.get("C")).toEqual({ online: false });
     expect(states.has("D")).toBe(false);
+  });
+});
+
+describe("an Echo with a thermometer", () => {
+  it("is listed as a sensor with nothing to switch, and its reading comes back in Fahrenheit", () => {
+    const [sensor] = toSmartDevices([item("Den Echo", "ALEXA_VOICE_ENABLED", ["Alexa.Speaker", "Alexa.PowerController", "Alexa.TemperatureSensor"])]);
+    expect(sensor).toMatchObject({ name: "Den Echo", type: "temperature sensor", controls: [], sensesTemperature: true });
+    const states = parseDeviceStates({
+      deviceStates: [
+        { entity: { entityId: "APP-Den Echo" }, capabilityStates: [JSON.stringify({ namespace: "Alexa.TemperatureSensor", name: "temperature", value: { value: 26.1, scale: "CELSIUS" } })] }
+      ]
+    });
+    expect(states.get("APP-Den Echo")).toEqual({ online: true, temperatureF: 79 });
   });
 });
 
