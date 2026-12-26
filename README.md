@@ -10,7 +10,7 @@ LaunchAgent and exposes these tools:
 | `alexa_run_routine` | Run an existing, enabled Alexa routine by its **exact** name, on a named Echo. Disabled routines are refused. |
 | `alexa_text_command` | Send a command to a named Echo as if it had been spoken to it, e.g. "turn off the kitchen light" or "play jazz". |
 | `alexa_list_routines` | Read-only. Lists every enabled routine (disabled ones are left out) with its voice phrases, other triggers and what each step does, in plain words. When you describe what you want ("make it dark for bed") rather than naming a routine, the AI reads this list, picks the routine by meaning, and runs it with `alexa_run_routine`. Routine steps name the devices they touch. |
-| `alexa_list_devices` | Read-only. Lists the smart-home devices (lights, plugs, TV, …) that are online right now, with each one's type, what it can do and its current state (on/off, brightness). Offline and disabled devices are left out. |
+| `alexa_list_devices` | Read-only. Lists reachable smart-home devices (lights, plugs, TV, …), what they can do and their last reported state (on/off, brightness), when available. Offline and disabled devices are left out. |
 | `alexa_control_device` | Turn an online device on or off, or set a light's brightness (0–100%), by its exact name. Refuses offline devices and controls the device doesn't have, and returns the state afterwards. |
 
 That's all it does. There's no Drop In, calling, or Echo volume/playback
@@ -171,7 +171,7 @@ port-forward 8426. For access away from home, use a VPN such as Tailscale.
 | `Amazon session no longer works` | Amazon expired or revoked it. Run `login` again. |
 | Sign-in page shows "Sorry! Something went wrong!" | Use a normal desktop browser on the same Mac, at `127.0.0.1`, not another host name. |
 | Requests accepted but nothing happens | Check the Echo is online in the Alexa app. For routines, check the name matches exactly, including capitals. |
-| A device's state looks stale, or shows no state | Amazon's reported on/off can lag a real change by a minute or more, and reading a just-changed device can stall, so each device's state read is capped at 8 seconds and a device that does not answer is listed with its state unknown. Control still works. |
+| A device's state looks stale, or shows no state | Amazon's reported on/off can lag a real change by a minute or more. State reads have a 2.5-second deadline. Devices that are reachable still appear with state `unknown` when their state is unavailable. The server log summarizes incomplete state reads. |
 | `launchctl bootstrap` failed with error 5 while installing the LaunchAgent | `bootout` returns before the old instance has gone. The installer waits for it; run it again if it timed out. |
 | Everything fails after it used to work | Amazon probably changed its private API. Update this package (and alexa-remote2) and sign in again. |
 

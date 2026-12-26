@@ -12,7 +12,7 @@ export const NOT_SIGNED_IN =
   "Not signed in to Amazon. On the Mini run `alexa-echo-mcp login` and sign in to the Amazon account that owns the Echoes.";
 
 const INIT_TIMEOUT_MS = 90_000;
-const STATE_TIMEOUT_MS = 8_000;
+const STATE_TIMEOUT_MS = 2_500;
 const DEVICE_CACHE_MS = 60_000;
 const COOKIE_REFRESH_MS = 4 * 24 * 60 * 60 * 1000;
 
@@ -53,7 +53,7 @@ interface AlexaRemoteLike {
   sendSequenceCommand(serial: string, command: Record<string, unknown>, callback: Callback): void;
   getAutomationRoutines(callback: Callback): void;
   getSmarthomeDevicesV2(callback: Callback): void;
-  querySmarthomeDevices(ids: string[], entityType: string, callback: Callback): void;
+  querySmarthomeDevices(ids: string[], entityType: string, maxTimeout: number, callback: Callback): void;
   executeSmarthomeDeviceAction(ids: string[], parameters: Record<string, unknown>, entityType: string, callback: Callback): void;
   stop(): void;
 }
@@ -257,16 +257,37 @@ export class AlexaService implements AlexaBackend {
   async deviceStates(applianceIds: string[]): Promise<Map<string, DeviceState>> {
     if (!applianceIds.length) return new Map();
     return this.withRemote(async (remote) => {
+      let timedOut = 0;
+      let failed = 0;
+      let empty = 0;
       const results = await Promise.all(
-        applianceIds.map((id) =>
-          Promise.race([
-            promisify<unknown>((cb) => remote.querySmarthomeDevices([id], "APPLIANCE", cb)).then(parseDeviceStates, () => new Map<string, DeviceState>()),
-            new Promise<Map<string, DeviceState>>((resolve) => setTimeout(() => resolve(new Map()), STATE_TIMEOUT_MS).unref())
-          ])
-        )
+        applianceIds.map(async (id) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const deadline = new Promise<null>((resolve) => {
+              timer = setTimeout(resolve, STATE_TIMEOUT_MS, null).unref();
+            });
+            const query = promisify<unknown>((cb) => remote.querySmarthomeDevices([id], "APPLIANCE", STATE_TIMEOUT_MS, cb));
+            const states = await Promise.race([query.then(parseDeviceStates), deadline]);
+            if (!states) timedOut++;
+            else if (!states.size) empty++;
+            return states;
+          } catch {
+            failed++;
+            return null;
+          } finally {
+            clearTimeout(timer);
+          }
+        })
       );
+      if (timedOut || failed || empty) {
+        this.log(`Alexa smart-home state reads incomplete: ${timedOut} timed out, ${failed} failed, ${empty} returned no state.`);
+      }
       const merged = new Map<string, DeviceState>();
-      for (const m of results) for (const [k, v] of m) merged.set(k, v);
+      for (const states of results) {
+        if (!states) continue;
+        for (const [id, state] of states) merged.set(id, state);
+      }
       return merged;
     });
   }

@@ -122,17 +122,24 @@ describe("AlexaService", () => {
         sendSequenceCommand: () => undefined,
         getAutomationRoutines: () => undefined,
         stop: () => undefined,
-        querySmarthomeDevices: (ids: string[], _kind: string, cb: (err: null, res: unknown) => void) => {
+        querySmarthomeDevices: (ids: string[], _kind: string, _timeout: number, cb: (err: Error | null, res?: unknown) => void) => {
           if (ids[0] === "stalled") return;
+          if (ids[0] === "failed") return cb(new Error("private upstream detail"));
+          if (ids[0] === "empty") return cb(null, {});
           cb(null, { deviceStates: [{ entity: { entityId: ids[0] }, capabilityStates: [JSON.stringify({ namespace: "Alexa.PowerController", name: "powerState", value: "ON" })] }] });
         }
       };
-      const svc = new AlexaService(config, memoryStore(SESSION), () => fake as never, () => {});
-      const pending = svc.deviceStates(["fast", "stalled"]);
-      await vi.advanceTimersByTimeAsync(8_000);
-      const states = await pending;
-      expect(states.get("fast")).toEqual({ online: true, power: "on" });
-      expect(states.has("stalled")).toBe(false);
+      const log = vi.fn();
+      const svc = new AlexaService(config, memoryStore(SESSION), () => fake as never, log);
+      const read = vi.fn();
+      void svc.deviceStates(["fast", "stalled", "failed", "empty"]).then(read);
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(read).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledWith(new Map([["fast", { online: true, power: "on" }]]));
+      expect(log.mock.calls.map(([message]) => message)).toEqual([
+        "Connected to Alexa (0 Echo devices).",
+        "Alexa smart-home state reads incomplete: 1 timed out, 1 failed, 1 returned no state."
+      ]);
     } finally {
       vi.useRealTimers();
     }
