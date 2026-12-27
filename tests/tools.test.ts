@@ -136,11 +136,11 @@ describe("devices", () => {
   it("asks Amazon about the thermometers alone when only temperature is wanted", async () => {
     const { backend } = fakeAlexa();
     const asked: string[][] = [];
-    const sensor = { name: "Den Echo", applianceId: "APP-T", entityId: "ent-T", type: "temperature sensor", controls: [], sensesTemperature: true, reachable: true };
+    const sensor = { name: "Den Echo", applianceId: "APP-T", entityId: "ent-T", endpointId: "end-T", type: "temperature sensor", controls: [], sensesTemperature: true, reachable: true };
     const lights = backend.devices;
     backend.devices = async () => [...(await lights()), sensor];
-    backend.deviceStates = async (ids) => {
-      asked.push(ids);
+    backend.deviceStates = async (devices) => {
+      asked.push(devices.map((d) => d.applianceId));
       return new Map([["APP-T", { online: true, temperatureF: 71.4 }]]);
     };
     const out = JSON.parse(await callTool(ctx(backend), TOOL_LIST_DEVICES, { temperature_only: true }));

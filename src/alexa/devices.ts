@@ -4,6 +4,7 @@ export interface SmartDevice {
   name: string;
   applianceId: string;
   entityId: string;
+  endpointId: string;
   type: string;
   controls: DeviceControl[];
   sensesTemperature: boolean;
@@ -21,6 +22,8 @@ type Obj = Record<string, unknown>;
 
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
 
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
 const INTERFACE_CONTROLS: Record<string, DeviceControl> = {
   "Alexa.PowerController": "power",
   "Alexa.BrightnessController": "brightness"
@@ -36,6 +39,7 @@ export function toSmartDevices(items: unknown[]): SmartDevice[] {
     const name = typeof item.friendlyName === "string" ? item.friendlyName.trim() : "";
     const applianceId = typeof la.applianceId === "string" ? la.applianceId : "";
     const entityId = typeof la.entityId === "string" ? la.entityId : "";
+    const endpointId = String(item.endpointId ?? item.id ?? "");
     if (!name || !applianceId) continue;
     const interfaces = (Array.isArray(la.capabilities) ? la.capabilities : []).map((c) => String(obj(c).interfaceName ?? ""));
     const sensesTemperature = interfaces.includes("Alexa.TemperatureSensor");
@@ -52,7 +56,7 @@ export function toSmartDevices(items: unknown[]): SmartDevice[] {
       .replace(/_/g, " ")
       .replace(/^smartplug$/, "smart plug");
     const reachable = String(obj(la.applianceNetworkState).reachability ?? "REACHABLE") === "REACHABLE";
-    out.push({ name, applianceId, entityId, type, controls: (["power", "brightness"] as DeviceControl[]).filter((c) => controls.has(c)), sensesTemperature, reachable });
+    out.push({ name, applianceId, entityId, endpointId, type, controls: (["power", "brightness"] as DeviceControl[]).filter((c) => controls.has(c)), sensesTemperature, reachable });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -95,6 +99,54 @@ export function parseDeviceStates(response: unknown): Map<string, DeviceState> {
     if (id) states.set(id, { online: false });
   }
   return states;
+}
+
+export function parseTemperatureStates(response: unknown, thermometers: Pick<SmartDevice, "applianceId" | "endpointId">[]): Map<string, DeviceState> {
+  const states = new Map<string, DeviceState>();
+  for (const raw of list(obj(obj(obj(response).data).listEndpoints).endpoints)) {
+    const endpoint = obj(raw);
+    const applianceId = thermometers.find((t) => t.endpointId === endpoint.endpointId)?.applianceId;
+    if (!applianceId) continue;
+    const state: DeviceState = { online: true };
+    for (const feature of list(endpoint.features).map(obj)) {
+      for (const property of list(feature.properties).map(obj)) {
+        if (feature.name === "temperatureSensor" && property.name === "temperature") {
+          const reading = obj(property.value);
+          if (typeof reading.value === "number") state.temperatureF = toFahrenheit(reading.value, String(reading.scale));
+        }
+        if (feature.name === "connectivity" && property.name === "reachability") {
+          if ((property.reachabilityStatusValue ?? "OK") !== "OK") state.online = false;
+        }
+      }
+    }
+    if (state.temperatureF !== undefined || !state.online) states.set(applianceId, state);
+  }
+  return states;
+}
+
+export function amazonReason(response: unknown): string {
+  const res = obj(response);
+  if (isRefusal(res)) return String(res.message);
+  const propertyErrors = list(obj(obj(res.data).listEndpoints).endpoints)
+    .flatMap((endpoint) => list(obj(endpoint).features))
+    .flatMap((feature) => list(obj(feature).properties))
+    .map((property) => obj(property).error);
+  const first = obj([...list(res.errors), ...propertyErrors].find(Boolean));
+  return String(first.message || first.code || first.type || "");
+}
+
+export function isTemperatureRefusal(response: unknown): boolean {
+  const res = obj(response);
+  return isRefusal(res) || (!obj(res.data).listEndpoints && list(res.errors).length > 0);
+}
+
+export function withoutIdentifiers(message: string): string {
+  return message
+    .replace(/[^\s@"']+@[^\s@"']+\.\w+/g, "[email]")
+    .replace(/amzn1\.[\w.-]+/g, "[id]")
+    .replace(/(?=[\w+/=|-]*\d)[\w+/=|-]{10,}|[\w+/=|-]{32,}/g, "[id]")
+    .replace(/\s+/g, " ")
+    .slice(0, 200);
 }
 
 export function isRefusal(response: unknown): boolean {
