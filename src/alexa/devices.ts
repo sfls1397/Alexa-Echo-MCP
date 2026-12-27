@@ -128,11 +128,12 @@ export function amazonReason(response: unknown): string {
   const res = obj(response);
   if (isRefusal(res)) return String(res.message);
   const propertyErrors = list(obj(obj(res.data).listEndpoints).endpoints)
-    .flatMap((endpoint) => list(obj(endpoint).features))
-    .flatMap((feature) => list(obj(feature).properties))
+    .flatMap((endpoint) => list(obj(endpoint).features).map(obj))
+    .filter((feature) => feature.name === "temperatureSensor" || feature.name === "connectivity")
+    .flatMap((feature) => list(feature.properties))
     .map((property) => obj(property).error);
   const first = obj([...list(res.errors), ...propertyErrors].map(obj).find((e) => (e.message || e.code || e.type) && e.code !== "ENDPOINT_UNREACHABLE"));
-  return [first.code ?? first.type, first.message].filter(Boolean).join(" ");
+  return [...new Set([first.code ?? first.type, first.message].filter(Boolean))].join(" ");
 }
 
 export function isTemperatureRefusal(response: unknown): boolean {
