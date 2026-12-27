@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.12
+
+- A thermometer's temperature is now read from the same Amazon service as the device list. The older state service it used answers `Too many requests` for long stretches, which left the temperature `unknown`. Lights and plugs still use the older service.
+- The server log now quotes Amazon's reason for an incomplete state read, keeping only ordinary error words and HTTP codes, so no name, token or identifier reaches the log.
+
 ## 1.3.11
 
 - `alexa_speak`, `alexa_text_command`, `alexa_run_routine` and `alexa_control_device` now report an error when Amazon refuses the request. Amazon sends a refusal as an ordinary answer with a `message`, which was reported as success.

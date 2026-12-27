@@ -232,7 +232,7 @@ export async function callTool(ctx: ToolContext, name: string, args: Record<stri
     }
     case TOOL_LIST_DEVICES: {
       const devices = (await ctx.alexa.devices()).filter((d) => d.reachable && (args.temperature_only !== true || d.sensesTemperature));
-      const states = await ctx.alexa.deviceStates(devices.map((d) => d.applianceId));
+      const states = await ctx.alexa.deviceStates(devices);
       const online = devices
         .filter((d) => states.get(d.applianceId)?.online !== false)
         .map((d) => {

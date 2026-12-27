@@ -24,9 +24,9 @@ describe("toSmartDevices", () => {
       item("Away", "LIGHT", ["Alexa.PowerController"], { applianceNetworkState: { reachability: "NOT_REACHABLE" } })
     ]);
     expect(out).toEqual([
-      { name: "Away", applianceId: "APP-Away", entityId: "ent-Away", type: "light", controls: ["power"], sensesTemperature: false, reachable: false },
-      { name: "Lamp", applianceId: "APP-Lamp", entityId: "ent-Lamp", type: "light", controls: ["power", "brightness"], sensesTemperature: false, reachable: true },
-      { name: "Plug", applianceId: "APP-Plug", entityId: "ent-Plug", type: "smart plug", controls: ["power"], sensesTemperature: false, reachable: true }
+      { name: "Away", applianceId: "APP-Away", entityId: "ent-Away", endpointId: "", type: "light", controls: ["power"], sensesTemperature: false, reachable: false },
+      { name: "Lamp", applianceId: "APP-Lamp", entityId: "ent-Lamp", endpointId: "", type: "light", controls: ["power", "brightness"], sensesTemperature: false, reachable: true },
+      { name: "Plug", applianceId: "APP-Plug", entityId: "ent-Plug", endpointId: "", type: "smart plug", controls: ["power"], sensesTemperature: false, reachable: true }
     ]);
   });
 });

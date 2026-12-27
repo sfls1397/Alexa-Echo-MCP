@@ -1,7 +1,18 @@
 import { createRequire } from "node:module";
 import type { ResolvedConfig } from "../config.js";
 import { getLoginDevicePath } from "../paths.js";
-import { checkAmazonAccepted, isRefusal, parseDeviceStates, toSmartDevices, type DeviceState, type SmartDevice } from "./devices.js";
+import {
+  amazonReason,
+  checkAmazonAccepted,
+  isRefusal,
+  isTemperatureRefusal,
+  parseDeviceStates,
+  parseTemperatureStates,
+  toSmartDevices,
+  withoutIdentifiers,
+  type DeviceState,
+  type SmartDevice
+} from "./devices.js";
 import { isRegistrationData, type RegistrationData, type SessionStore } from "./session.js";
 
 const require = createRequire(import.meta.url);
@@ -16,6 +27,22 @@ const STATE_TIMEOUT_MS = 2_500;
 const DEVICE_CACHE_MS = 60_000;
 const SPEAK_REQUEST_MAX = 250;
 const COOKIE_REFRESH_MS = 4 * 24 * 60 * 60 * 1000;
+const TEMPERATURE_QUERY = `query TemperatureStates($endpointIds: [String]!) {
+  listEndpoints(listEndpointsInput: { latencyTolerance: LOW, endpointIds: $endpointIds, includeHouseholdDevices: true }) {
+    endpoints {
+      endpointId: id
+      features {
+        name
+        properties {
+          name
+          error { type message }
+          ... on TemperatureSensor { value { value scale } }
+          ... on Reachability { reachabilityStatusValue }
+        }
+      }
+    }
+  }
+}`;
 
 export interface EchoDevice {
   name: string;
@@ -37,7 +64,7 @@ export interface AlexaBackend {
   routines(): Promise<Routine[]>;
   runRoutine(serial: string, routine: Routine): Promise<void>;
   devices(): Promise<SmartDevice[]>;
-  deviceStates(applianceIds: string[]): Promise<Map<string, DeviceState>>;
+  deviceStates(devices: SmartDevice[]): Promise<Map<string, DeviceState>>;
   controlDevice(applianceId: string, parameters: Record<string, unknown>): Promise<void>;
 }
 
@@ -126,6 +153,15 @@ function requestStateOnce(remote: AlexaRemoteLike, applianceId: string, callback
   remote.httpsGet("/api/phoenix/state", callback, {
     method: "POST",
     data: JSON.stringify({ stateRequests: [{ entityId: applianceId, entityType: "APPLIANCE" }] }),
+    timeout: STATE_TIMEOUT_MS,
+    isRetry: true
+  });
+}
+
+function requestTemperaturesOnce(remote: AlexaRemoteLike, endpointIds: string[], callback: Callback): void {
+  remote.httpsGet("/nexus/v1/graphql", callback, {
+    method: "POST",
+    data: JSON.stringify({ operationName: "TemperatureStates", variables: { endpointIds }, query: TEMPERATURE_QUERY }),
     timeout: STATE_TIMEOUT_MS,
     isRetry: true
   });
@@ -289,48 +325,65 @@ export class AlexaService implements AlexaBackend {
     });
   }
 
-  async deviceStates(applianceIds: string[]): Promise<Map<string, DeviceState>> {
-    if (!applianceIds.length) return new Map();
+  async deviceStates(devices: SmartDevice[]): Promise<Map<string, DeviceState>> {
+    if (!devices.length) return new Map();
     return this.withRemote(async (remote) => {
-      let timedOut = 0;
-      let refused = 0;
-      let failed = 0;
-      let empty = 0;
-      const results = await Promise.all(
-        applianceIds.map(async (id) => {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            const deadline = new Promise<null>((resolve) => {
-              timer = setTimeout(resolve, STATE_TIMEOUT_MS, null).unref();
-            });
-            const query = promisify<unknown>((cb) => requestStateOnce(remote, id, cb));
-            const answer = await Promise.race([query.then((response) => ({ response })), deadline]);
-            if (!answer) {
-              timedOut++;
-              return null;
-            }
-            if (isRefusal(answer.response)) {
-              refused++;
-              return null;
-            }
-            const states = parseDeviceStates(answer.response);
-            if (!states.size) empty++;
-            return states;
-          } catch {
-            failed++;
+      const missed = { timedOut: 0, refused: 0, failed: 0, empty: 0 };
+      const reasons = new Set<string>();
+      const read = async (
+        asked: number,
+        send: (callback: Callback) => void,
+        refused: (response: unknown) => boolean,
+        parse: (response: unknown) => Map<string, DeviceState>
+      ): Promise<Map<string, DeviceState> | null> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const deadline = new Promise<null>((resolve) => {
+            timer = setTimeout(resolve, STATE_TIMEOUT_MS, null).unref();
+          });
+          const answer = await Promise.race([promisify<unknown>(send).then((response) => ({ response })), deadline]);
+          if (!answer) {
+            missed.timedOut += asked;
             return null;
-          } finally {
-            clearTimeout(timer);
           }
-        })
-      );
-      if (timedOut || refused || failed || empty) {
-        this.log(`Alexa smart-home state reads incomplete: ${timedOut} timed out, ${refused} refused by Amazon, ${failed} failed, ${empty} returned no state.`);
+          const states = refused(answer.response) ? null : parse(answer.response);
+          if (!states) missed.refused += asked;
+          else missed.empty += asked - states.size;
+          reasons.add(withoutIdentifiers(amazonReason(answer.response)));
+          return states;
+        } catch {
+          missed.failed += asked;
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const thermometers = devices.filter((d) => d.sensesTemperature && d.endpointId);
+      const reads = devices
+        .filter((d) => d.controls.length || !thermometers.includes(d))
+        .map((d) => read(1, (callback) => requestStateOnce(remote, d.applianceId, callback), isRefusal, parseDeviceStates));
+      if (thermometers.length) {
+        reads.push(
+          read(
+            thermometers.length,
+            (callback) => requestTemperaturesOnce(remote, thermometers.map((d) => d.endpointId), callback),
+            isTemperatureRefusal,
+            (response) => parseTemperatureStates(response, thermometers)
+          )
+        );
+      }
+      const results = await Promise.all(reads);
+      const { timedOut, refused, failed, empty } = missed;
+      const said = [...reasons].filter(Boolean).join("; ");
+      if (timedOut || refused || failed || empty || said) {
+        this.log(`Alexa smart-home state reads incomplete: ${timedOut} timed out, ${refused} refused by Amazon, ${failed} failed, ${empty} returned no state.${said ? ` Amazon said: ${said}` : ""}`);
       }
       const merged = new Map<string, DeviceState>();
       for (const states of results) {
         if (!states) continue;
-        for (const [id, state] of states) merged.set(id, state);
+        for (const [id, state] of states) {
+          merged.set(id, { ...merged.get(id), ...state });
+        }
       }
       return merged;
     });

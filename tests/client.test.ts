@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AlexaService, NOT_SIGNED_IN, newAlexaRemote, toEchoDevices, splitSpeech } from "../src/alexa/client.js";
+import type { SmartDevice } from "../src/alexa/devices.js";
 import { isRegistrationData, type SessionStore } from "../src/alexa/session.js";
 import { resolveConfig } from "../src/config.js";
+import { callTool, TOOL_LIST_DEVICES } from "../src/mcp/tools.js";
 
 const config = resolveConfig(path.join(os.tmpdir(), "alexa-echo-mcp-no-such-config.json"));
 
@@ -28,6 +30,8 @@ function memoryStore(initial: Record<string, unknown> | null): SessionStore & { 
 }
 
 const SESSION = { localCookie: "csrf=x", refreshToken: "r", macDms: { a: 1 } };
+
+const plug = (applianceId: string): SmartDevice => ({ name: applianceId, applianceId, entityId: "", endpointId: "", type: "smart plug", controls: ["power"], sensesTemperature: false, reachable: true });
 
 describe("toEchoDevices", () => {
   it("keeps Echo speakers and Shows, drops apps, groups and sub-devices", () => {
@@ -136,13 +140,13 @@ describe("AlexaService", () => {
       const log = vi.fn();
       const svc = new AlexaService(config, memoryStore(SESSION), () => fake as never, log);
       const read = vi.fn();
-      void svc.deviceStates(["fast", "stalled", "refused", "failed", "empty"]).then(read);
+      void svc.deviceStates(["fast", "stalled", "refused", "failed", "empty"].map(plug)).then(read);
       await vi.advanceTimersByTimeAsync(2_500);
       expect(read).toHaveBeenCalledOnce();
       expect(read).toHaveBeenCalledWith(new Map([["fast", { online: true, power: "on" }]]));
       expect(log.mock.calls.map(([message]) => message)).toEqual([
         "Connected to Alexa (0 Echo devices).",
-        "Alexa smart-home state reads incomplete: 1 timed out, 1 refused by Amazon, 1 failed, 1 returned no state."
+        "Alexa smart-home state reads incomplete: 1 timed out, 1 refused by Amazon, 1 failed, 1 returned no state. Amazon said: Too many requests"
       ]);
     } finally {
       vi.useRealTimers();
@@ -173,7 +177,7 @@ describe("AlexaService", () => {
         cb();
       };
       const svc = new AlexaService(config, memoryStore(SESSION), () => remote as never, () => {});
-      const states = await svc.deviceStates(["one", "two"]);
+      const states = await svc.deviceStates(["one", "two"].map(plug));
       await vi.advanceTimersByTimeAsync(120_000);
       expect(states.size).toBe(0);
       expect(requests).toBe(2);
@@ -181,6 +185,45 @@ describe("AlexaService", () => {
       spy.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  it("still reads a thermometer while Amazon refuses state reads, and logs Amazon's reason without identifiers", async () => {
+    const fake = {
+      cookieData: SESSION as unknown,
+      serialNumbers: {},
+      on: () => undefined,
+      generateCookie: () => undefined,
+      init: (_o: unknown, cb: (err?: Error) => void) => cb(),
+      stop: () => undefined,
+      getSmarthomeDevicesV2: (cb: (err: null, res: unknown) => void) =>
+        cb(null, [
+          { id: "end-echo", friendlyName: "Den Echo", displayCategories: { primary: { value: "ALEXA_VOICE_ENABLED" } }, legacyAppliance: { applianceId: "APP-ECHO", capabilities: [{ interfaceName: "Alexa.TemperatureSensor" }] } },
+          { id: "end-plug", friendlyName: "Kettle", displayCategories: { primary: { value: "SMARTPLUG" } }, legacyAppliance: { applianceId: "APP-PLUG", applianceTypes: ["SMARTPLUG"], capabilities: [{ interfaceName: "Alexa.PowerController" }] } }
+        ]),
+      httpsGet: (path: string, cb: (err: null, res: unknown) => void) => {
+        if (path === "/api/phoenix/state") return cb(null, { message: "Too many requests for someone@example.com on G000AA0000000000" });
+        cb(null, {
+          data: {
+            listEndpoints: {
+              endpoints: [
+                {
+                  endpointId: "end-echo",
+                  features: [
+                    { name: "temperatureSensor", properties: [{ name: "temperature", value: { value: 25, scale: "CELSIUS" } }] },
+                    { name: "connectivity", properties: [{ name: "reachability", reachabilityStatusValue: "OK" }] }
+                  ]
+                }
+              ]
+            }
+          }
+        });
+      }
+    };
+    const log = vi.fn();
+    const alexa = new AlexaService(config, memoryStore(SESSION), () => fake as never, log);
+    const listed = JSON.parse(await callTool({ alexa, aliases: {} }, TOOL_LIST_DEVICES, {})) as { devices: { name: string; state: unknown }[] };
+    expect(listed.devices.map((d) => [d.name, d.state])).toEqual([["Den Echo", { temperatureF: 77 }], ["Kettle", "unknown"]]);
+    expect(log).toHaveBeenLastCalledWith("Alexa smart-home state reads incomplete: 0 timed out, 1 refused by Amazon, 0 failed, 0 returned no state. Amazon said: Too many requests for [removed].[removed] on [removed]");
   });
 
   it("reports a refusal Amazon sends as a normal answer, so a command that did nothing is not reported as done", async () => {
