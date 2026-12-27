@@ -144,7 +144,7 @@ export function isTemperatureRefusal(response: unknown): boolean {
 const ERROR_WORDS = new Set(
   ("a access again an and application are at authentication authorized available bad be busy by can cannot denied device endpoint error exceeded " +
     "exception expired failed failure for forbidden found from gateway has have http in input internal invalid is later limit limited many message method " +
-    "missing not occurred of or please rate reached request requests response retry server service some target temporarily the this throttled " +
+    "missing not occurred of on or please rate reached request requests response retry server service some target temporarily the this throttled " +
     "throttling time timed timeout to token too try unable unauthorized unavailable unknown unreachable unsupported valid was your").split(" ")
 );
 
