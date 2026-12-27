@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import type { ResolvedConfig } from "../config.js";
 import { getLoginDevicePath } from "../paths.js";
-import { checkControlResponse, parseDeviceStates, toSmartDevices, type DeviceState, type SmartDevice } from "./devices.js";
+import { checkAmazonAccepted, isRefusal, parseDeviceStates, toSmartDevices, type DeviceState, type SmartDevice } from "./devices.js";
 import { isRegistrationData, type RegistrationData, type SessionStore } from "./session.js";
 
 const require = createRequire(import.meta.url);
@@ -54,7 +54,7 @@ interface AlexaRemoteLike {
   sendSequenceCommand(serial: string, command: Record<string, unknown>, callback: Callback): void;
   getAutomationRoutines(callback: Callback): void;
   getSmarthomeDevicesV2(callback: Callback): void;
-  querySmarthomeDevices(ids: string[], entityType: string, maxTimeout: number, callback: Callback): void;
+  httpsGet(path: string, callback: Callback, flags: Record<string, unknown>): void;
   executeSmarthomeDeviceAction(ids: string[], parameters: Record<string, unknown>, entityType: string, callback: Callback): void;
   stop(): void;
 }
@@ -115,6 +115,19 @@ export function localizeRoutine(raw: Record<string, unknown>, locale: string): R
 function promisify<T>(fn: (cb: Callback) => void): Promise<T> {
   return new Promise((resolve, reject) => {
     fn((err, res) => (err ? reject(err) : resolve(res as T)));
+  });
+}
+
+async function sendSequence(remote: AlexaRemoteLike, serial: string, sequence: Record<string, unknown>): Promise<void> {
+  checkAmazonAccepted(await promisify<unknown>((cb) => remote.sendSequenceCommand(serial, sequence, cb)));
+}
+
+function requestStateOnce(remote: AlexaRemoteLike, applianceId: string, callback: Callback): void {
+  remote.httpsGet("/api/phoenix/state", callback, {
+    method: "POST",
+    data: JSON.stringify({ stateRequests: [{ entityId: applianceId, entityType: "APPLIANCE" }] }),
+    timeout: STATE_TIMEOUT_MS,
+    isRetry: true
   });
 }
 
@@ -240,7 +253,7 @@ export class AlexaService implements AlexaBackend {
         ? nodes[0]
         : { "@type": "com.amazon.alexa.behaviors.model.SerialNode", name: null, nodesToExecute: nodes };
       const sequence = { "@type": "com.amazon.alexa.behaviors.model.Sequence", startNode };
-      await promisify((cb) => remote.sendSequenceCommand(serial, sequence, cb));
+      await sendSequence(remote, serial, sequence);
     });
   }
 
@@ -280,6 +293,7 @@ export class AlexaService implements AlexaBackend {
     if (!applianceIds.length) return new Map();
     return this.withRemote(async (remote) => {
       let timedOut = 0;
+      let refused = 0;
       let failed = 0;
       let empty = 0;
       const results = await Promise.all(
@@ -289,10 +303,18 @@ export class AlexaService implements AlexaBackend {
             const deadline = new Promise<null>((resolve) => {
               timer = setTimeout(resolve, STATE_TIMEOUT_MS, null).unref();
             });
-            const query = promisify<unknown>((cb) => remote.querySmarthomeDevices([id], "APPLIANCE", STATE_TIMEOUT_MS, cb));
-            const states = await Promise.race([query.then(parseDeviceStates), deadline]);
-            if (!states) timedOut++;
-            else if (!states.size) empty++;
+            const query = promisify<unknown>((cb) => requestStateOnce(remote, id, cb));
+            const answer = await Promise.race([query.then((response) => ({ response })), deadline]);
+            if (!answer) {
+              timedOut++;
+              return null;
+            }
+            if (isRefusal(answer.response)) {
+              refused++;
+              return null;
+            }
+            const states = parseDeviceStates(answer.response);
+            if (!states.size) empty++;
             return states;
           } catch {
             failed++;
@@ -302,8 +324,8 @@ export class AlexaService implements AlexaBackend {
           }
         })
       );
-      if (timedOut || failed || empty) {
-        this.log(`Alexa smart-home state reads incomplete: ${timedOut} timed out, ${failed} failed, ${empty} returned no state.`);
+      if (timedOut || refused || failed || empty) {
+        this.log(`Alexa smart-home state reads incomplete: ${timedOut} timed out, ${refused} refused by Amazon, ${failed} failed, ${empty} returned no state.`);
       }
       const merged = new Map<string, DeviceState>();
       for (const states of results) {
@@ -317,14 +339,14 @@ export class AlexaService implements AlexaBackend {
   async controlDevice(applianceId: string, parameters: Record<string, unknown>): Promise<void> {
     await this.withRemote(async (remote) => {
       const res = await promisify<unknown>((cb) => remote.executeSmarthomeDeviceAction([applianceId], parameters, "APPLIANCE", cb));
-      checkControlResponse(res);
+      checkAmazonAccepted(res);
     });
   }
 
   async runRoutine(serial: string, routine: Routine): Promise<void> {
     await this.withRemote(async (remote) => {
       const localized = localizeRoutine(routine.raw, this.config.locale);
-      await promisify((cb) => remote.sendSequenceCommand(serial, localized, cb));
+      await sendSequence(remote, serial, localized);
     });
   }
 }

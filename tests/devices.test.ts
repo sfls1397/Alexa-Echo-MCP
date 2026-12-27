@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkControlResponse, parseDeviceStates, toSmartDevices } from "../src/alexa/devices.js";
+import { checkAmazonAccepted, parseDeviceStates, toSmartDevices } from "../src/alexa/devices.js";
 
 const item = (name: string, category: string, ifs: string[], extra: Record<string, unknown> = {}) => ({
   friendlyName: name,
@@ -67,10 +67,10 @@ describe("an Echo with a thermometer", () => {
   });
 });
 
-describe("checkControlResponse", () => {
+describe("checkAmazonAccepted", () => {
   it("passes clean responses and explains errors", () => {
-    expect(() => checkControlResponse({ controlResponses: [{}], errors: [] })).not.toThrow();
-    expect(() => checkControlResponse({ errors: [{ code: "ENDPOINT_UNREACHABLE" }] })).toThrow(/offline/);
-    expect(() => checkControlResponse({ errors: [{ code: "INVALID_VALUE", message: "bad" }] })).toThrow(/INVALID_VALUE: bad/);
+    expect(() => checkAmazonAccepted({ controlResponses: [{}], errors: [] })).not.toThrow();
+    expect(() => checkAmazonAccepted({ errors: [{ code: "ENDPOINT_UNREACHABLE" }] })).toThrow(/offline/);
+    expect(() => checkAmazonAccepted({ errors: [{ code: "INVALID_VALUE", message: "bad" }] })).toThrow(/INVALID_VALUE: bad/);
   });
 });
