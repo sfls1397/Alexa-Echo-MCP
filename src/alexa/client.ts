@@ -349,7 +349,7 @@ export class AlexaService implements AlexaBackend {
           const states = refused(answer.response) ? null : parse(answer.response);
           if (!states) missed.refused += asked;
           else missed.empty += asked - states.size;
-          if (!states || states.size < asked) reasons.add(withoutIdentifiers(amazonReason(answer.response)));
+          reasons.add(withoutIdentifiers(amazonReason(answer.response)));
           return states;
         } catch {
           missed.failed += asked;
@@ -374,16 +374,15 @@ export class AlexaService implements AlexaBackend {
       }
       const results = await Promise.all(reads);
       const { timedOut, refused, failed, empty } = missed;
-      if (timedOut || refused || failed || empty) {
-        const said = [...reasons].filter(Boolean).join("; ");
+      const said = [...reasons].filter(Boolean).join("; ");
+      if (timedOut || refused || failed || empty || said) {
         this.log(`Alexa smart-home state reads incomplete: ${timedOut} timed out, ${refused} refused by Amazon, ${failed} failed, ${empty} returned no state.${said ? ` Amazon said: ${said}` : ""}`);
       }
       const merged = new Map<string, DeviceState>();
       for (const states of results) {
         if (!states) continue;
         for (const [id, state] of states) {
-          const prior = merged.get(id);
-          merged.set(id, { ...prior, ...state, online: state.online && prior?.online !== false });
+          merged.set(id, { ...merged.get(id), ...state });
         }
       }
       return merged;

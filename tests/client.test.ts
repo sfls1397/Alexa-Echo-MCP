@@ -223,7 +223,7 @@ describe("AlexaService", () => {
     const alexa = new AlexaService(config, memoryStore(SESSION), () => fake as never, log);
     const listed = JSON.parse(await callTool({ alexa, aliases: {} }, TOOL_LIST_DEVICES, {})) as { devices: { name: string; state: unknown }[] };
     expect(listed.devices.map((d) => [d.name, d.state])).toEqual([["Den Echo", { temperatureF: 77 }], ["Kettle", "unknown"]]);
-    expect(log).toHaveBeenLastCalledWith("Alexa smart-home state reads incomplete: 0 timed out, 1 refused by Amazon, 0 failed, 0 returned no state. Amazon said: Too many requests for [email] on [id]");
+    expect(log).toHaveBeenLastCalledWith("Alexa smart-home state reads incomplete: 0 timed out, 1 refused by Amazon, 0 failed, 0 returned no state. Amazon said: Too many requests for [removed].[removed] on [removed]");
   });
 
   it("reports a refusal Amazon sends as a normal answer, so a command that did nothing is not reported as done", async () => {

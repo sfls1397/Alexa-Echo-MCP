@@ -131,8 +131,8 @@ export function amazonReason(response: unknown): string {
     .flatMap((endpoint) => list(obj(endpoint).features))
     .flatMap((feature) => list(obj(feature).properties))
     .map((property) => obj(property).error);
-  const first = obj([...list(res.errors), ...propertyErrors].find(Boolean));
-  return String(first.message || first.code || first.type || "");
+  const first = obj([...list(res.errors), ...propertyErrors].map(obj).find((e) => (e.message || e.code || e.type) && e.code !== "ENDPOINT_UNREACHABLE"));
+  return [first.code ?? first.type, first.message].filter(Boolean).join(" ");
 }
 
 export function isTemperatureRefusal(response: unknown): boolean {
@@ -140,11 +140,17 @@ export function isTemperatureRefusal(response: unknown): boolean {
   return isRefusal(res) || (!obj(res.data).listEndpoints && list(res.errors).length > 0);
 }
 
+const ERROR_WORDS = new Set(
+  ("a access again an and application are at authentication authorized available bad be busy by can cannot denied device endpoint error exceeded " +
+    "exception expired failed failure for forbidden found from gateway has have http in input internal invalid is later limit limited many message method " +
+    "missing not occurred of or please rate reached request requests response retry server service some target temporarily the this throttled " +
+    "throttling time timed timeout to token too try unable unauthorized unavailable unknown unreachable unsupported valid was your").split(" ")
+);
+
 export function withoutIdentifiers(message: string): string {
+  const isErrorWord = (word: string) => /^[1-5]\d\d$/.test(word) || word.split(/_|(?<=[a-z])(?=[A-Z])/).every((part) => ERROR_WORDS.has(part.toLowerCase()));
   return message
-    .replace(/[^\s@"']+@[^\s@"']+\.\w+/g, "[email]")
-    .replace(/amzn1\.[\w.-]+/g, "[id]")
-    .replace(/(?=[\w+/=|-]*\d)[\w+/=|-]{10,}|[\w+/=|-]{32,}/g, "[id]")
+    .replace(/[^\s.,:;!?()"']+/g, (word) => (isErrorWord(word) ? word : "[removed]"))
     .replace(/\s+/g, " ")
     .slice(0, 200);
 }
