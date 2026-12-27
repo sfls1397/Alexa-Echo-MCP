@@ -97,7 +97,13 @@ export function parseDeviceStates(response: unknown): Map<string, DeviceState> {
   return states;
 }
 
-export function checkControlResponse(response: unknown): void {
+export function isRefusal(response: unknown): boolean {
+  const message = obj(response).message;
+  return typeof message === "string" && message !== "";
+}
+
+export function checkAmazonAccepted(response: unknown): void {
+  if (isRefusal(response)) throw new Error(`Amazon refused the request: ${String(obj(response).message)}`);
   const errors = obj(response).errors;
   if (Array.isArray(errors) && errors.length) {
     const e = obj(errors[0]);

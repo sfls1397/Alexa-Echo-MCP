@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import { EventEmitter } from "node:events";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { AlexaService, NOT_SIGNED_IN, toEchoDevices, splitSpeech } from "../src/alexa/client.js";
+import { AlexaService, NOT_SIGNED_IN, newAlexaRemote, toEchoDevices, splitSpeech } from "../src/alexa/client.js";
 import { isRegistrationData, type SessionStore } from "../src/alexa/session.js";
 import { resolveConfig } from "../src/config.js";
 
@@ -122,8 +124,10 @@ describe("AlexaService", () => {
         sendSequenceCommand: () => undefined,
         getAutomationRoutines: () => undefined,
         stop: () => undefined,
-        querySmarthomeDevices: (ids: string[], _kind: string, _timeout: number, cb: (err: Error | null, res?: unknown) => void) => {
+        httpsGet: (_path: string, cb: (err: Error | null, res?: unknown) => void, flags: { data: string }) => {
+          const ids = (JSON.parse(flags.data) as { stateRequests: { entityId: string }[] }).stateRequests.map((r) => r.entityId);
           if (ids[0] === "stalled") return;
+          if (ids[0] === "refused") return cb(null, { message: "Too many requests" });
           if (ids[0] === "failed") return cb(new Error("private upstream detail"));
           if (ids[0] === "empty") return cb(null, {});
           cb(null, { deviceStates: [{ entity: { entityId: ids[0] }, capabilityStates: [JSON.stringify({ namespace: "Alexa.PowerController", name: "powerState", value: "ON" })] }] });
@@ -132,17 +136,74 @@ describe("AlexaService", () => {
       const log = vi.fn();
       const svc = new AlexaService(config, memoryStore(SESSION), () => fake as never, log);
       const read = vi.fn();
-      void svc.deviceStates(["fast", "stalled", "failed", "empty"]).then(read);
+      void svc.deviceStates(["fast", "stalled", "refused", "failed", "empty"]).then(read);
       await vi.advanceTimersByTimeAsync(2_500);
       expect(read).toHaveBeenCalledOnce();
       expect(read).toHaveBeenCalledWith(new Map([["fast", { online: true, power: "on" }]]));
       expect(log.mock.calls.map(([message]) => message)).toEqual([
         "Connected to Alexa (0 Echo devices).",
-        "Alexa smart-home state reads incomplete: 1 timed out, 1 failed, 1 returned no state."
+        "Alexa smart-home state reads incomplete: 1 timed out, 1 refused by Amazon, 1 failed, 1 returned no state."
       ]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("asks Amazon once for a state it refuses, because alexa-remote2 would otherwise ask again after the answer is no longer wanted", async () => {
+    vi.useFakeTimers();
+    const https = createRequire(import.meta.url)("node:https") as { request: (...args: unknown[]) => unknown };
+    let requests = 0;
+    const spy = vi.spyOn(https, "request").mockImplementation((...args: unknown[]) => {
+      requests++;
+      const respond = args[1] as (res: EventEmitter & { statusCode: number; headers: object }) => void;
+      return Object.assign(new EventEmitter(), {
+        write: () => undefined,
+        end: () => {
+          const res = Object.assign(new EventEmitter(), { statusCode: 429, headers: {} });
+          respond(res);
+          res.emit("data", Buffer.from(JSON.stringify({ message: "Too many requests" })));
+          res.emit("end");
+        }
+      });
+    });
+    try {
+      const remote = newAlexaRemote() as unknown as Record<string, unknown>;
+      remote.init = (options: unknown, cb: (err?: Error) => void) => {
+        Object.assign(remote, { _options: options, cookie: "c", csrf: "x", baseUrl: "alexa.invalid", lastAuthCheck: Date.now() });
+        cb();
+      };
+      const svc = new AlexaService(config, memoryStore(SESSION), () => remote as never, () => {});
+      const states = await svc.deviceStates(["one", "two"]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(states.size).toBe(0);
+      expect(requests).toBe(2);
+    } finally {
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports a refusal Amazon sends as a normal answer, so a command that did nothing is not reported as done", async () => {
+    let answer: unknown = { success: true };
+    const fake = {
+      cookieData: SESSION as unknown,
+      serialNumbers: {},
+      on: () => undefined,
+      generateCookie: () => undefined,
+      init: (_o: unknown, cb: (err?: Error) => void) => cb(),
+      createSequenceNode: () => ({ operationPayload: {} }),
+      sendSequenceCommand: (_serial: string, _sequence: unknown, cb: (err: null, res: unknown) => void) => cb(null, answer),
+      executeSmarthomeDeviceAction: (_ids: string[], _parameters: unknown, _kind: string, cb: (err: null, res: unknown) => void) => cb(null, answer),
+      getAutomationRoutines: () => undefined,
+      stop: () => undefined
+    };
+    const svc = new AlexaService(config, memoryStore(SESSION), () => fake as never, () => {});
+    await expect(svc.speak("s", "Dinner is ready")).resolves.toBeUndefined();
+    answer = { message: "Too many requests" };
+    await expect(svc.speak("s", "Dinner is ready")).rejects.toThrow("Amazon refused the request: Too many requests");
+    await expect(svc.textCommand("s", "play jazz")).rejects.toThrow(/refused/);
+    await expect(svc.runRoutine("s", { name: "Bed", enabled: true, raw: {} })).rejects.toThrow(/refused/);
+    await expect(svc.controlDevice("APP-1", { action: "turnOn" })).rejects.toThrow(/refused/);
   });
 
   it("puts the configured locale on speech and routines, which alexa-remote2 would otherwise send as de-DE, and leaves a routine's own locale alone", async () => {
