@@ -101,42 +101,58 @@ export function parseDeviceStates(response: unknown): Map<string, DeviceState> {
   return states;
 }
 
-export function parseTemperatureStates(response: unknown, thermometers: Pick<SmartDevice, "applianceId" | "endpointId">[]): Map<string, DeviceState> {
-  const states = new Map<string, DeviceState>();
+function graphqlStateProperties(response: unknown, devices: SmartDevice[]): Map<string, Obj[]> {
+  const devicesByEndpoint = new Map(devices.map((device) => [device.endpointId, device]));
+  const properties = new Map<string, Obj[]>();
   for (const raw of list(obj(obj(obj(response).data).listEndpoints).endpoints)) {
     const endpoint = obj(raw);
-    const applianceId = thermometers.find((t) => t.endpointId === endpoint.endpointId)?.applianceId;
-    if (!applianceId) continue;
+    const device = typeof endpoint.endpointId === "string" ? devicesByEndpoint.get(endpoint.endpointId) : undefined;
+    if (!device) continue;
+    const names = new Map([["connectivity", "reachability"]]);
+    if (device.controls.includes("power")) names.set("power", "powerState");
+    if (device.controls.includes("brightness")) names.set("brightness", "brightness");
+    if (device.sensesTemperature) names.set("temperatureSensor", "temperature");
+    properties.set(device.applianceId, list(endpoint.features).flatMap((rawFeature) => {
+      const feature = obj(rawFeature);
+      const name = names.get(String(feature.name));
+      return name ? list(feature.properties).map(obj).filter((property) => property.name === name) : [];
+    }));
+  }
+  return properties;
+}
+
+export function parseGraphqlDeviceStates(response: unknown, devices: SmartDevice[]): Map<string, DeviceState> {
+  const states = new Map<string, DeviceState>();
+  for (const [applianceId, properties] of graphqlStateProperties(response, devices)) {
     const state: DeviceState = { online: true };
-    for (const feature of list(endpoint.features).map(obj)) {
-      for (const property of list(feature.properties).map(obj)) {
-        if (feature.name === "temperatureSensor" && property.name === "temperature") {
-          const reading = obj(property.value);
-          if (typeof reading.value === "number") state.temperatureF = toFahrenheit(reading.value, String(reading.scale));
-        }
-        if (feature.name === "connectivity" && property.name === "reachability") {
-          if ((property.reachabilityStatusValue ?? "OK") !== "OK") state.online = false;
-        }
+    for (const property of properties) {
+      if (property.name === "powerState") {
+        if (property.powerStateValue === "ON") state.power = "on";
+        if (property.powerStateValue === "OFF") state.power = "off";
       }
+      if (property.name === "brightness" && typeof property.brightnessStateValue === "number" && Number.isFinite(property.brightnessStateValue)) {
+        state.brightness = property.brightnessStateValue;
+      }
+      if (property.name === "temperature") {
+        const reading = obj(property.value);
+        if (typeof reading.value === "number") state.temperatureF = toFahrenheit(reading.value, String(reading.scale));
+      }
+      if (property.name === "reachability" && (property.reachabilityStatusValue ?? "OK") !== "OK") state.online = false;
     }
-    if (state.temperatureF !== undefined || !state.online) states.set(applianceId, state);
+    if (state.power !== undefined || state.brightness !== undefined || state.temperatureF !== undefined || !state.online) states.set(applianceId, state);
   }
   return states;
 }
 
-export function amazonReason(response: unknown): string {
+export function amazonReason(response: unknown, devices: SmartDevice[] = []): string {
   const res = obj(response);
   if (isRefusal(res)) return String(res.message);
-  const propertyErrors = list(obj(obj(res.data).listEndpoints).endpoints)
-    .flatMap((endpoint) => list(obj(endpoint).features).map(obj))
-    .filter((feature) => feature.name === "temperatureSensor" || feature.name === "connectivity")
-    .flatMap((feature) => list(feature.properties))
-    .map((property) => obj(property).error);
-  const first = obj([...list(res.errors), ...propertyErrors].map(obj).find((e) => (e.message || e.code || e.type) && e.code !== "ENDPOINT_UNREACHABLE"));
+  const propertyErrors = [...graphqlStateProperties(response, devices).values()].flat().map((property) => property.error);
+  const first = obj([...list(res.errors), ...propertyErrors].map(obj).find((e) => (e.message || e.code || e.type) && (e.code ?? e.type) !== "ENDPOINT_UNREACHABLE"));
   return [...new Set([first.code ?? first.type, first.message].filter(Boolean))].join(" ");
 }
 
-export function isTemperatureRefusal(response: unknown): boolean {
+export function isGraphqlStateRefusal(response: unknown): boolean {
   const res = obj(response);
   return isRefusal(res) || (!obj(res.data).listEndpoints && list(res.errors).length > 0);
 }

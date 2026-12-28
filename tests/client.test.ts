@@ -187,7 +187,8 @@ describe("AlexaService", () => {
     }
   });
 
-  it("still reads a thermometer while Amazon refuses state reads, and logs Amazon's reason without identifiers", async () => {
+  it("reads power, brightness and temperature together while a legacy state read is refused", async () => {
+    const requests: unknown[] = [];
     const fake = {
       cookieData: SESSION as unknown,
       serialNumbers: {},
@@ -198,9 +199,14 @@ describe("AlexaService", () => {
       getSmarthomeDevicesV2: (cb: (err: null, res: unknown) => void) =>
         cb(null, [
           { id: "end-echo", friendlyName: "Den Echo", displayCategories: { primary: { value: "ALEXA_VOICE_ENABLED" } }, legacyAppliance: { applianceId: "APP-ECHO", capabilities: [{ interfaceName: "Alexa.TemperatureSensor" }] } },
-          { id: "end-plug", friendlyName: "Kettle", displayCategories: { primary: { value: "SMARTPLUG" } }, legacyAppliance: { applianceId: "APP-PLUG", applianceTypes: ["SMARTPLUG"], capabilities: [{ interfaceName: "Alexa.PowerController" }] } }
+          { id: "end-lamp", friendlyName: "Lamp", legacyAppliance: { applianceId: "APP-LAMP", capabilities: [{ interfaceName: "Alexa.PowerController" }, { interfaceName: "Alexa.BrightnessController" }] } },
+          { id: "end-plug", friendlyName: "Outlet", legacyAppliance: { applianceId: "APP-PLUG", capabilities: [{ interfaceName: "Alexa.PowerController" }] } },
+          { id: "end-offline", friendlyName: "Offline", legacyAppliance: { applianceId: "APP-OFFLINE", capabilities: [{ interfaceName: "Alexa.PowerController" }] } },
+          { id: "end-bad", friendlyName: "Unknown", legacyAppliance: { applianceId: "APP-BAD", capabilities: [{ interfaceName: "Alexa.PowerController" }] } },
+          { friendlyName: "Legacy", legacyAppliance: { applianceId: "APP-LEGACY", capabilities: [{ interfaceName: "Alexa.PowerController" }] } }
         ]),
-      httpsGet: (path: string, cb: (err: null, res: unknown) => void) => {
+      httpsGet: (path: string, cb: (err: null, res: unknown) => void, flags: { data: string }) => {
+        requests.push(JSON.parse(flags.data));
         if (path === "/api/phoenix/state") return cb(null, { message: "Too many requests for someone@example.com on G000AA0000000000" });
         cb(null, {
           data: {
@@ -212,7 +218,17 @@ describe("AlexaService", () => {
                     { name: "temperatureSensor", properties: [{ name: "temperature", value: { value: 25, scale: "CELSIUS" } }] },
                     { name: "connectivity", properties: [{ name: "reachability", reachabilityStatusValue: "OK" }] }
                   ]
-                }
+                },
+                {
+                  endpointId: "end-lamp",
+                  features: [
+                    { name: "power", properties: [{ name: "powerState", powerStateValue: "OFF" }] },
+                    { name: "brightness", properties: [{ name: "brightness", brightnessStateValue: 0 }] }
+                  ]
+                },
+                { endpointId: "end-plug", features: [{ name: "power", properties: [{ name: "powerState", powerStateValue: "ON" }] }] },
+                { endpointId: "end-offline", features: [{ name: "connectivity", properties: [{ name: "reachability", reachabilityStatusValue: "UNREACHABLE" }] }] },
+                { endpointId: "end-bad", features: [{ name: "power", properties: [{ name: "powerState", powerStateValue: "INVALID" }] }] }
               ]
             }
           }
@@ -222,8 +238,18 @@ describe("AlexaService", () => {
     const log = vi.fn();
     const alexa = new AlexaService(config, memoryStore(SESSION), () => fake as never, log);
     const listed = JSON.parse(await callTool({ alexa, aliases: {} }, TOOL_LIST_DEVICES, {})) as { devices: { name: string; state: unknown }[] };
-    expect(listed.devices.map((d) => [d.name, d.state])).toEqual([["Den Echo", { temperatureF: 77 }], ["Kettle", "unknown"]]);
-    expect(log).toHaveBeenLastCalledWith("Alexa smart-home state reads incomplete: 0 timed out, 1 refused by Amazon, 0 failed, 0 returned no state. Amazon said: Too many requests for [removed].[removed] on [removed]");
+    expect(listed.devices.map((d) => [d.name, d.state])).toEqual([
+      ["Den Echo", { temperatureF: 77 }], ["Lamp", { power: "off", brightness: 0 }], ["Legacy", "unknown"],
+      ["Outlet", { power: "on" }], ["Unknown", "unknown"]
+    ]);
+    expect(requests).toEqual([
+      { stateRequests: [{ entityId: "APP-LEGACY", entityType: "APPLIANCE" }] },
+      expect.objectContaining({
+        variables: { endpointIds: ["end-echo", "end-lamp", "end-offline", "end-plug", "end-bad"] },
+        query: expect.stringMatching(/powerStateValue[\s\S]*brightnessStateValue/)
+      })
+    ]);
+    expect(log).toHaveBeenLastCalledWith("Alexa smart-home state reads incomplete: 0 timed out, 1 refused by Amazon, 0 failed, 1 returned no state. Amazon said: Too many requests for [removed].[removed] on [removed]");
   });
 
   it("reports a refusal Amazon sends as a normal answer, so a command that did nothing is not reported as done", async () => {
