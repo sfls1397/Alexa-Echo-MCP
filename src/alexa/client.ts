@@ -5,9 +5,9 @@ import {
   amazonReason,
   checkAmazonAccepted,
   isRefusal,
-  isTemperatureRefusal,
+  isGraphqlStateRefusal,
   parseDeviceStates,
-  parseTemperatureStates,
+  parseGraphqlDeviceStates,
   toSmartDevices,
   withoutIdentifiers,
   type DeviceState,
@@ -27,7 +27,7 @@ const STATE_TIMEOUT_MS = 2_500;
 const DEVICE_CACHE_MS = 60_000;
 const SPEAK_REQUEST_MAX = 250;
 const COOKIE_REFRESH_MS = 4 * 24 * 60 * 60 * 1000;
-const TEMPERATURE_QUERY = `query TemperatureStates($endpointIds: [String]!) {
+const DEVICE_STATE_QUERY = `query DeviceStates($endpointIds: [String]!) {
   listEndpoints(listEndpointsInput: { latencyTolerance: LOW, endpointIds: $endpointIds, includeHouseholdDevices: true }) {
     endpoints {
       endpointId: id
@@ -36,6 +36,8 @@ const TEMPERATURE_QUERY = `query TemperatureStates($endpointIds: [String]!) {
         properties {
           name
           error { type message }
+          ... on Power { powerStateValue }
+          ... on Brightness { brightnessStateValue }
           ... on TemperatureSensor { value { value scale } }
           ... on Reachability { reachabilityStatusValue }
         }
@@ -158,10 +160,10 @@ function requestStateOnce(remote: AlexaRemoteLike, applianceId: string, callback
   });
 }
 
-function requestTemperaturesOnce(remote: AlexaRemoteLike, endpointIds: string[], callback: Callback): void {
+function requestGraphqlStatesOnce(remote: AlexaRemoteLike, endpointIds: string[], callback: Callback): void {
   remote.httpsGet("/nexus/v1/graphql", callback, {
     method: "POST",
-    data: JSON.stringify({ operationName: "TemperatureStates", variables: { endpointIds }, query: TEMPERATURE_QUERY }),
+    data: JSON.stringify({ operationName: "DeviceStates", variables: { endpointIds }, query: DEVICE_STATE_QUERY }),
     timeout: STATE_TIMEOUT_MS,
     isRetry: true
   });
@@ -334,7 +336,8 @@ export class AlexaService implements AlexaBackend {
         asked: number,
         send: (callback: Callback) => void,
         refused: (response: unknown) => boolean,
-        parse: (response: unknown) => Map<string, DeviceState>
+        parse: (response: unknown) => Map<string, DeviceState>,
+        reason: (response: unknown) => string = amazonReason
       ): Promise<Map<string, DeviceState> | null> => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -349,7 +352,7 @@ export class AlexaService implements AlexaBackend {
           const states = refused(answer.response) ? null : parse(answer.response);
           if (!states) missed.refused += asked;
           else missed.empty += asked - states.size;
-          reasons.add(withoutIdentifiers(amazonReason(answer.response)));
+          reasons.add(withoutIdentifiers(reason(answer.response)));
           return states;
         } catch {
           missed.failed += asked;
@@ -358,17 +361,18 @@ export class AlexaService implements AlexaBackend {
           clearTimeout(timer);
         }
       };
-      const thermometers = devices.filter((d) => d.sensesTemperature && d.endpointId);
+      const graphqlDevices = devices.filter((d) => d.endpointId);
       const reads = devices
-        .filter((d) => d.controls.length || !thermometers.includes(d))
+        .filter((d) => !d.endpointId)
         .map((d) => read(1, (callback) => requestStateOnce(remote, d.applianceId, callback), isRefusal, parseDeviceStates));
-      if (thermometers.length) {
+      if (graphqlDevices.length) {
         reads.push(
           read(
-            thermometers.length,
-            (callback) => requestTemperaturesOnce(remote, thermometers.map((d) => d.endpointId), callback),
-            isTemperatureRefusal,
-            (response) => parseTemperatureStates(response, thermometers)
+            graphqlDevices.length,
+            (callback) => requestGraphqlStatesOnce(remote, graphqlDevices.map((d) => d.endpointId), callback),
+            isGraphqlStateRefusal,
+            (response) => parseGraphqlDeviceStates(response, graphqlDevices),
+            (response) => amazonReason(response, graphqlDevices)
           )
         );
       }
